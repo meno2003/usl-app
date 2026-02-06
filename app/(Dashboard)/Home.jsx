@@ -14,39 +14,39 @@ const Home = () => {
   const sampleMatches = [
     {
       id: '1',
-      team1: 'Arsenal FC',
-      team2: 'Chelsea FC',
+      team1: 'Team 1',
+      team2: 'Team 7',
       score1: 2,
       score2: 1,
       status: 'live',
       minute: '67\'',
-      league: 'Premier League',
+      league: 'ENGINEERING QUALIFIERS',
       date: '2024-12-15',
       time: '15:30'
     },
     {
       id: '2',
-      team1: 'Barcelona',
-      team2: 'Real Madrid',
+      team1: 'Team 3',
+      team2: 'Team 4',
       score1: 1,
       score2: 1,
       status: 'live',
       minute: '45+2\'',
-      league: 'La Liga',
+      league: 'ACCOUNTING QUALIFIERS',
       date: '2024-12-15',
       time: '21:00'
     },
     {
       id: '3',
-      team1: 'Manchester United',
-      team2: 'Liverpool FC',
+      team1: 'ENGINEERING',
+      team2: 'COMPUTER SCIENCE',
       score1: null,
       score2: null,
       status: 'upcoming',
       minute: '',
-      league: 'Premier League',
-      date: '2024-12-16',
-      time: '16:30'
+      league: 'CHAMPIONSHIP FINAL',
+      date: '2026-3-15',
+      time: '1:30'
     },
     {
       id: '4',
