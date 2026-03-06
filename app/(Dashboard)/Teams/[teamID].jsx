@@ -4,19 +4,79 @@ import { useState, useEffect } from 'react'
 import { doc, getDoc } from 'firebase/firestore'
 import { db } from '../../../FirebaseConfig'
 
+// Parse degree-team ID (e.g. "degree-2-team-5") and return mock data for league teams
+function parseLeagueTeamId(teamID) {
+  const match = String(teamID).match(/^degree-(\d+)-team-(\d+)$/);
+  if (!match) return null;
+  const [, degree, teamNum] = match;
+  const d = parseInt(degree, 10);
+  const t = parseInt(teamNum, 10);
+  const seed = d * 10 + t;
+  const wins = (seed % 7) + 4;
+  const losses = (seed % 4) + 1;
+  const draws = 2;
+  const played = wins + losses + draws;
+  const winRate = played > 0 ? Math.round((wins / played) * 100) : 0;
+  return {
+    id: teamID,
+    Name: `Team ${t}`,
+    degree: d,
+    teamNumber: t,
+    wins,
+    losses,
+    draws,
+    played,
+    winRate,
+    isLeagueTeam: true,
+    recentMatches: [
+      { opponent: `Team ${(t % 8) + 1}`, scoreUs: 2, scoreThem: 1, result: 'W', date: 'Dec 10, 2024' },
+      { opponent: `Team ${((t + 2) % 8) + 1}`, scoreUs: 1, scoreThem: 1, result: 'D', date: 'Dec 5, 2024' },
+      { opponent: `Team ${((t + 4) % 8) + 1}`, scoreUs: 0, scoreThem: 2, result: 'L', date: 'Nov 28, 2024' },
+      { opponent: `Team ${((t + 1) % 8) + 1}`, scoreUs: 3, scoreThem: 0, result: 'W', date: 'Nov 20, 2024' },
+      { opponent: `Team ${((t + 5) % 8) + 1}`, scoreUs: 1, scoreThem: 2, result: 'L', date: 'Nov 15, 2024' },
+    ],
+    formation: [
+      { x: '50%', y: '18%' },
+      { x: '30%', y: '38%' },
+      { x: '50%', y: '38%' },
+      { x: '70%', y: '38%' },
+      { x: '25%', y: '65%' },
+      { x: '50%', y: '65%' },
+      { x: '75%', y: '65%' },
+    ],
+  };
+}
+
 const TeamDetails = () => {
   const { teamID } = useLocalSearchParams();
-  const [teamData, setTeamData] = useState(null);
+  const leagueTeam = parseLeagueTeamId(teamID);
+  const [teamData, setTeamData] = useState(leagueTeam || null);
   const [activeTab, setActiveTab] = useState('overview');
 
   useEffect(() => {
+    const league = parseLeagueTeamId(teamID);
+    if (league) {
+      setTeamData(league);
+      return;
+    }
     const fetchTeamData = async () => {
       try {
         const teamDoc = await getDoc(doc(db, 'Teams', teamID));
         if (teamDoc.exists()) {
+          const data = teamDoc.data();
           setTeamData({
             id: teamDoc.id,
-            ...teamDoc.data()
+            ...data,
+            isLeagueTeam: false,
+            wins: data.wins ?? 12,
+            losses: data.losses ?? 3,
+            winRate: data.winRate ?? 80,
+            recentMatches: data.recentMatches ?? [
+              { opponent: 'Opponents', scoreUs: 3, scoreThem: 1, result: 'W', date: 'Dec 10, 2024' },
+              { opponent: 'Rivals FC', scoreUs: 2, scoreThem: 2, result: 'D', date: 'Dec 5, 2024' },
+              { opponent: 'Champions', scoreUs: 1, scoreThem: 2, result: 'L', date: 'Nov 28, 2024' },
+            ],
+            formation: data.formation ?? [{ x: '45%', y: '20%' }, { x: '45%', y: '70%' }],
           });
         }
       } catch (error) {
@@ -38,24 +98,26 @@ const TeamDetails = () => {
           </View>
           <View style={styles.teamInfo}>
             <Text style={styles.teamName}>{teamData?.Name || 'Team Name'}</Text>
-            <Text style={styles.teamSubtitle}>League Team</Text>
+            <Text style={styles.teamSubtitle}>
+              {teamData?.degree ? `${teamData.degree}${teamData.degree === 1 ? 'st' : teamData.degree === 2 ? 'nd' : teamData.degree === 3 ? 'rd' : 'th'} Degree` : 'League Team'}
+            </Text>
           </View>
         </View>
         
         {/* Stats Bar */}
         <View style={styles.statsBar}>
           <View style={styles.statItem}>
-            <Text style={styles.statNumber}>12</Text>
+            <Text style={styles.statNumber}>{teamData?.wins ?? '–'}</Text>
             <Text style={styles.statLabel}>Wins</Text>
           </View>
           <View style={styles.statDivider} />
           <View style={styles.statItem}>
-            <Text style={styles.statNumber}>3</Text>
+            <Text style={styles.statNumber}>{teamData?.losses ?? '–'}</Text>
             <Text style={styles.statLabel}>Losses</Text>
           </View>
           <View style={styles.statDivider} />
           <View style={styles.statItem}>
-            <Text style={styles.statNumber}>80%</Text>
+            <Text style={styles.statNumber}>{teamData?.winRate != null ? `${teamData.winRate}%` : '–'}</Text>
             <Text style={styles.statLabel}>Win Rate</Text>
           </View>
         </View>
@@ -100,57 +162,40 @@ const TeamDetails = () => {
               <View style={styles.centerCircle} />
               <View style={styles.centerLine} />
               <View style={styles.goalBottom} />
-              {/* Player positions */}
-              <View style={[styles.playerDot, { top: '20%', left: '45%' }]} />
-              <View style={[styles.playerDot, { top: '70%', left: '45%' }]} />
+              {(teamData?.formation && teamData.formation.length > 0
+                ? teamData.formation
+                : [{ x: '45%', y: '20%' }, { x: '45%', y: '70%' }]
+              ).map((pos, i) => (
+                <View key={i} style={[styles.playerDot, { top: pos.y, left: pos.x }]} />
+              ))}
             </View>
           </View>
 
           {/* Recent Matches */}
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Recent Matches</Text>
-            
-            <View style={styles.matchCard}>
-              <View style={styles.matchTeams}>
-                <Text style={styles.matchTeamName}>{teamData?.Name || 'Our Team'}</Text>
-                <View style={styles.scoreContainer}>
-                  <Text style={styles.score}>3 - 1</Text>
-                  <View style={styles.winBadge}>
-                    <Text style={styles.winText}>W</Text>
+            {(teamData?.recentMatches && teamData.recentMatches.length > 0
+              ? teamData.recentMatches
+              : [
+                  { opponent: 'Opponents', scoreUs: 3, scoreThem: 1, result: 'W', date: 'Dec 10, 2024' },
+                  { opponent: 'Rivals FC', scoreUs: 2, scoreThem: 2, result: 'D', date: 'Dec 5, 2024' },
+                  { opponent: 'Champions', scoreUs: 1, scoreThem: 2, result: 'L', date: 'Nov 28, 2024' },
+                ]
+            ).map((m, i) => (
+              <View key={i} style={styles.matchCard}>
+                <View style={styles.matchTeams}>
+                  <Text style={styles.matchTeamName}>{teamData?.Name || 'Our Team'}</Text>
+                  <View style={styles.scoreContainer}>
+                    <Text style={styles.score}>{m.scoreUs} – {m.scoreThem}</Text>
+                    <View style={[styles.winBadge, m.result === 'D' && styles.drawBadge, m.result === 'L' && styles.lossBadge]}>
+                      <Text style={[styles.winText, m.result === 'D' && styles.drawText, m.result === 'L' && styles.lossText]}>{m.result}</Text>
+                    </View>
                   </View>
+                  <Text style={styles.matchTeamName}>{m.opponent}</Text>
                 </View>
-                <Text style={styles.matchTeamName}>Opponents</Text>
+                <Text style={styles.matchDate}>{m.date}</Text>
               </View>
-              <Text style={styles.matchDate}>Dec 10, 2024</Text>
-            </View>
-
-            <View style={styles.matchCard}>
-              <View style={styles.matchTeams}>
-                <Text style={styles.matchTeamName}>{teamData?.Name || 'Our Team'}</Text>
-                <View style={styles.scoreContainer}>
-                  <Text style={styles.score}>2 - 2</Text>
-                  <View style={styles.drawBadge}>
-                    <Text style={styles.drawText}>D</Text>
-                  </View>
-                </View>
-                <Text style={styles.matchTeamName}>Rivals FC</Text>
-              </View>
-              <Text style={styles.matchDate}>Dec 5, 2024</Text>
-            </View>
-
-            <View style={styles.matchCard}>
-              <View style={styles.matchTeams}>
-                <Text style={styles.matchTeamName}>{teamData?.Name || 'Our Team'}</Text>
-                <View style={styles.scoreContainer}>
-                  <Text style={styles.score}>1 - 2</Text>
-                  <View style={styles.lossBadge}>
-                    <Text style={styles.lossText}>L</Text>
-                  </View>
-                </View>
-                <Text style={styles.matchTeamName}>Champions</Text>
-              </View>
-              <Text style={styles.matchDate}>Nov 28, 2024</Text>
-            </View>
+            ))}
           </View>
         </>
       )}
