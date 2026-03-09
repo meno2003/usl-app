@@ -161,7 +161,9 @@ const Home = () => {
     <SafeAreaProvider>
       <SafeAreaView style={styles.container}>
         {/* Header */}
- 
+        <View style={styles.header}>
+          <Image source={Logo} style={styles.logo} />
+        </View>
 
         {/* Tab Navigation */}
         <View style={styles.tabContainer}>
@@ -171,7 +173,11 @@ const Home = () => {
               style={[styles.tab, activeTab === tab && styles.activeTab]}
               onPress={() => setActiveTab(tab)}
             >
-              <Text style={[styles.tabText, activeTab === tab && styles.activeTabText]}>
+              <Text
+                style={[styles.tabText, activeTab === tab && styles.activeTabText]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 {tab.charAt(0).toUpperCase() + tab.slice(1)}
               </Text>
               {tab === 'live' && sampleMatches.filter(m => m.status === 'live').length > 0 && (
@@ -239,21 +245,15 @@ const styles = StyleSheet.create({
     backgroundColor: 'white',
     paddingHorizontal: 20,
     paddingVertical: 15,
-    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     borderBottomWidth: 1,
     borderBottomColor: '#E5E7EB',
   },
   logo: {
-    width: 40,
+    width: 140,
     height: 40,
     resizeMode: 'contain',
-    marginRight: 15,
-  },
-  headerTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#1F2937',
   },
   tabContainer: {
     flexDirection: 'row',

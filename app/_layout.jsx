@@ -1,10 +1,16 @@
-import {Stack, Tabs} from 'expo-router'
-import { StyleSheet, Text, View, Pressable} from 'react-native'
-
+import { Stack } from 'expo-router'
+import { StyleSheet, View } from 'react-native'
+import { SafeAreaProvider } from 'react-native-safe-area-context'
 
 export default function RootLayout() {
-  return <Stack initialRouteName="(auth)/Start"
-        screenOptions={{ headerShown: false }} />;
+  return (
+    <SafeAreaProvider>
+      <Stack
+        initialRouteName="(auth)/Start"
+        screenOptions={{ headerShown: false }}
+      />
+    </SafeAreaProvider>
+  );
 }
 
 const styles = StyleSheet.create({

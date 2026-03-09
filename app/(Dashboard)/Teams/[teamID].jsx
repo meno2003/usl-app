@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View, ScrollView, Pressable } from 'react-native'
-import { useLocalSearchParams } from 'expo-router'
+import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useState, useEffect } from 'react'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { doc, getDoc } from 'firebase/firestore'
 import { db } from '../../../FirebaseConfig'
 
@@ -49,6 +50,8 @@ function parseLeagueTeamId(teamID) {
 
 const TeamDetails = () => {
   const { teamID } = useLocalSearchParams();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
   const leagueTeam = parseLeagueTeamId(teamID);
   const [teamData, setTeamData] = useState(leagueTeam || null);
   const [activeTab, setActiveTab] = useState('overview');
@@ -87,9 +90,15 @@ const TeamDetails = () => {
   }, [teamID]);
 
   return (
-    <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
+    <ScrollView style={styles.container} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: insets.top }}>
       {/* Header Section */}
       <View style={styles.header}>
+        <Pressable
+          style={styles.backButton}
+          onPress={() => router.back()}
+        >
+          <Text style={styles.backButtonText}>‹ Back</Text>
+        </Pressable>
         <View style={styles.headerContent}>
           <View style={styles.teamLogo}>
             <Text style={styles.logoText}>
@@ -287,6 +296,19 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 8,
     elevation: 5,
+  },
+  backButton: {
+    position: 'absolute',
+    left: 20,
+    top: 24,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    zIndex: 10,
+  },
+  backButtonText: {
+    color: '#E23F44',
+    fontSize: 16,
+    fontWeight: '600',
   },
   headerContent: {
     flexDirection: 'row',

@@ -1,11 +1,14 @@
 import { StyleSheet, Text, View, ScrollView, Pressable, Modal, Alert } from 'react-native'
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { db, auth } from '../../FirebaseConfig'
 import { doc, getDoc, updateDoc } from "firebase/firestore";
 
 const PlayerDetails = () => {
   const { playerID } = useLocalSearchParams();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [player, setPlayer] = useState(null);
   const [activeSection, setActiveSection] = useState('stats');
   const [showRatingModal, setShowRatingModal] = useState(false);
@@ -130,10 +133,16 @@ const PlayerDetails = () => {
   }
 
   return (
-    <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
+    <ScrollView style={styles.container} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: insets.top }}>
       {/* Player Header Card */}
       <View style={styles.headerCard}>
         <View style={styles.headerBackground}>
+          <Pressable
+            style={styles.backButton}
+            onPress={() => router.back()}
+          >
+            <Text style={styles.backButtonText}>‹ Back</Text>
+          </Pressable>
           <View style={styles.playerAvatar}>
             <Text style={styles.avatarText}>
               {player.name?.charAt(0)}{player.surname?.charAt(0)}
@@ -460,6 +469,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderBottomLeftRadius: 20,
     borderBottomRightRadius: 20,
+  },
+  backButton: {
+    position: 'absolute',
+    left: 20,
+    top: 20,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+  },
+  backButtonText: {
+    color: 'white',
+    fontSize: 16,
+    fontWeight: '600',
   },
   playerAvatar: {
     width: 100,

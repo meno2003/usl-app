@@ -1,35 +1,43 @@
-import { StyleSheet, Text, View, Pressable } from 'react-native';
+import { StyleSheet, Text, View, Pressable, ScrollView } from 'react-native';
 import { router } from 'expo-router';
 
-const DEGREES = [1, 2, 3, 4, 5, 6, 7, 8];
-
-const getDegreeLabel = (n) => {
-  const s = ['', 'st', 'nd', 'rd'];
-  const v = n % 100;
-  return n + (s[(v - 20) % 10] || s[v] || 'th') + ' Degree';
-};
+// Named degree leagues
+const DEGREES = [
+  { id: 1, name: 'Engineering' },
+  { id: 2, name: 'Mathematics' },
+  { id: 3, name: 'Computer Science' },
+  { id: 4, name: 'Business' },
+  { id: 5, name: 'Accounting' },
+  { id: 6, name: 'Human Sciences' },
+  { id: 7, name: 'Creatives' },
+  { id: 8, name: 'Law' },
+];
 
 export default function TeamsIndex() {
   return (
-    <View style={styles.container}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
+    >
       <Text style={styles.title}>Leagues</Text>
       <Text style={styles.subtitle}>Select a degree to view the league table</Text>
       <View style={styles.list}>
         {DEGREES.map((degree) => (
           <Pressable
-            key={degree}
-            onPress={() => router.push(`/Teams/league/${degree}`)}
+            key={degree.id}
+            onPress={() => router.push(`/Teams/league/${degree.id}`)}
             style={({ pressed }) => [
               styles.degreeCard,
               pressed && styles.degreeCardPressed,
             ]}
           >
-            <Text style={styles.degreeLabel}>{getDegreeLabel(degree)}</Text>
+            <Text style={styles.degreeLabel}>{degree.name}</Text>
             <Text style={styles.degreeSubtext}>View table • Team 1 – Team 8</Text>
           </Pressable>
         ))}
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -37,8 +45,11 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F5F7FA',
+  },
+  content: {
     paddingHorizontal: 20,
     paddingTop: 16,
+    paddingBottom: 32,
   },
   title: {
     fontSize: 24,
@@ -52,7 +63,7 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   list: {
-    gap: 12,
+    marginTop: 4,
   },
   degreeCard: {
     backgroundColor: '#FFFFFF',
@@ -65,6 +76,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.05,
     shadowRadius: 4,
     elevation: 2,
+    marginBottom: 12,
   },
   degreeCardPressed: {
     backgroundColor: '#F9FAFB',
