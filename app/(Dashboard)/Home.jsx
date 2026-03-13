@@ -10,7 +10,6 @@ const Home = () => {
   const [matches, setMatches] = useState([]);
   const [teams, setTeams] = useState([]);
 
-  // Sample match data - replace with real Firebase data
   const sampleMatches = [
     {
       id: '1',
@@ -50,8 +49,8 @@ const Home = () => {
     },
     {
       id: '4',
-      team1: 'Bayern Munich',
-      team2: 'Borussia Dortmund',
+      team1: 'BUSINESS',
+      team2: 'ACCOUNTING',
       score1: 3,
       score2: 0,
       status: 'finished',
@@ -63,7 +62,6 @@ const Home = () => {
   ];
 
   useEffect(() => {
-    // Fetch teams from Firebase
     const teamsUnsubscribe = onSnapshot(collection(db, 'Teams'), (snapshot) => {
       const teamData = snapshot.docs.map(doc => ({
         id: doc.id,
@@ -94,11 +92,10 @@ const Home = () => {
   };
 
   const renderMatchCard = (match, isMain = false) => (
-    <Pressable 
-      key={match.id} 
+    <Pressable
+      key={match.id}
       style={isMain ? styles.mainMatchCard : styles.matchCard}
     >
-      {/* League and Time Info */}
       <View style={styles.matchHeader}>
         <Text style={styles.leagueText}>{match.league}</Text>
         <View style={styles.timeContainer}>
@@ -109,14 +106,13 @@ const Home = () => {
             </View>
           )}
           <Text style={styles.timeText}>
-            {match.status === 'live' ? match.minute : 
+            {match.status === 'live' ? match.minute :
              match.status === 'finished' ? match.minute :
              `${formatDate(match.date)} ${match.time}`}
           </Text>
         </View>
       </View>
 
-      {/* Teams and Score */}
       <View style={styles.matchContent}>
         <View style={styles.teamContainer}>
           <View style={styles.teamInfo}>
@@ -160,7 +156,8 @@ const Home = () => {
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.container}>
-        {/* Header */}
+
+        {/* Header with logo — single, centered */}
         <View style={styles.header}>
           <Image source={Logo} style={styles.logo} />
         </View>
@@ -192,12 +189,12 @@ const Home = () => {
         </View>
 
         {/* Matches List */}
-        <ScrollView 
-          style={styles.matchesList} 
+        <ScrollView
+          style={styles.matchesList}
           showsVerticalScrollIndicator={false}
         >
           {filteredMatches.length > 0 ? (
-            filteredMatches.map((match, index) => 
+            filteredMatches.map((match, index) =>
               renderMatchCard(match, index === 0 && activeTab === 'live')
             )
           ) : (
@@ -208,7 +205,6 @@ const Home = () => {
             </View>
           )}
 
-          {/* Quick Stats Section */}
           {activeTab === 'live' && filteredMatches.length > 0 && (
             <View style={styles.statsSection}>
               <Text style={styles.statsTitle}>Today's Stats</Text>

@@ -12,11 +12,7 @@ export default function TeamsLayout() {
   return (
     <View style={styles.container}>
       {/* Only show header if NOT on team detail page */}
-      {!isTeamDetailPage && (
-        <View style={styles.header}>
-          <Text style={styles.title}>Teams</Text>
-        </View>
-      )}
+    
 
       {/* This will render whatever page is active */}
       <Slot />

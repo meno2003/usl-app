@@ -6,7 +6,7 @@ import { Link } from "expo-router"
 
 const PlayerLeaderboard = () => {
   const [players, setPlayers] = useState([]);
-  const [filterType, setFilterType] = useState('all'); // 'all', 'top10', 'rising'
+  const [filterType, setFilterType] = useState('all');
   
   useEffect(() => {
     const playerRef = onSnapshot(collection(db, 'Players'), snapshot => {
@@ -21,7 +21,6 @@ const PlayerLeaderboard = () => {
         assists: doc.data().Assists || 0,
       }));
       
-      // Sort by rating (highest to lowest)
       const sortedPlayers = playerData.sort((a, b) => b.rating - a.rating);
       setPlayers(sortedPlayers);
     });
@@ -29,13 +28,11 @@ const PlayerLeaderboard = () => {
     return () => playerRef();
   }, []);
 
-  // Filter players based on selected filter
   const getFilteredPlayers = () => {
     switch(filterType) {
       case 'top10':
         return players.slice(0, 10);
       case 'rising':
-        // You could implement logic for rising stars (e.g., players with recent improvements)
         return players.filter(p => p.rating >= 75 && p.rating <= 85);
       default:
         return players;
@@ -43,10 +40,10 @@ const PlayerLeaderboard = () => {
   };
 
   const getRankBadgeColor = (index) => {
-    if (index === 0) return '#FFD700'; // Gold
-    if (index === 1) return '#C0C0C0'; // Silver
-    if (index === 2) return '#CD7F32'; // Bronze
-    return '#E0E0E0'; // Default
+    if (index === 0) return '#FFD700';
+    if (index === 1) return '#C0C0C0';
+    if (index === 2) return '#CD7F32';
+    return '#E0E0E0';
   };
 
   const getRankIcon = (index) => {
@@ -68,7 +65,6 @@ const PlayerLeaderboard = () => {
               isTopThree && styles.topPlayerCard,
               pressed && styles.pressedCard
             ]}>
-              {/* Rank Badge */}
               <View style={[
                 styles.rankBadge,
                 { backgroundColor: getRankBadgeColor(index) }
@@ -80,7 +76,6 @@ const PlayerLeaderboard = () => {
                 )}
               </View>
 
-              {/* Player Avatar */}
               <View style={[
                 styles.playerAvatar,
                 isTopThree && styles.topPlayerAvatar
@@ -90,7 +85,6 @@ const PlayerLeaderboard = () => {
                 </Text>
               </View>
 
-              {/* Player Info */}
               <View style={styles.playerInfo}>
                 <Text style={[
                   styles.playerName,
@@ -107,7 +101,6 @@ const PlayerLeaderboard = () => {
                 </View>
               </View>
 
-              {/* Rating */}
               <View style={styles.ratingSection}>
                 <Text style={[
                   styles.ratingNumber,
@@ -206,13 +199,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F5F7FA',
   },
-  topSpacer: {
-    height: 40,  // Reduced to just account for status bar
-    backgroundColor: 'white',
-  },
   header: {
     backgroundColor: 'white',
-    paddingTop: 30,  // Additional padding within the header
+    paddingTop: 60,
     paddingBottom: 25,
     paddingHorizontal: 20,
     borderBottomLeftRadius: 30,

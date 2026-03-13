@@ -1,17 +1,31 @@
 import { StyleSheet, Text, View, Pressable, ScrollView } from 'react-native';
 import { router } from 'expo-router';
+import { Svg, Path, Circle } from 'react-native-svg';
 
-// Named degree leagues
 const DEGREES = [
-  { id: 1, name: 'Engineering' },
-  { id: 2, name: 'Mathematics' },
-  { id: 3, name: 'Computer Science' },
-  { id: 4, name: 'Business' },
-  { id: 5, name: 'Accounting' },
-  { id: 6, name: 'Human Sciences' },
-  { id: 7, name: 'Creatives' },
-  { id: 8, name: 'Law' },
+  { id: 1, name: 'Engineering',      emoji: '⚙️',  color: '#3B82F6', light: '#EFF6FF', teams: 8 },
+  { id: 2, name: 'Mathematics',      emoji: '📐',  color: '#8B5CF6', light: '#F5F3FF', teams: 8 },
+  { id: 3, name: 'Computer Science', emoji: '💻',  color: '#10B981', light: '#ECFDF5', teams: 8 },
+  { id: 4, name: 'Business',         emoji: '📈',  color: '#F59E0B', light: '#FFFBEB', teams: 8 },
+  { id: 5, name: 'Accounting',       emoji: '🧾',  color: '#EF4444', light: '#FEF2F2', teams: 8 },
+  { id: 6, name: 'Human Sciences',   emoji: '🧠',  color: '#EC4899', light: '#FDF2F8', teams: 8 },
+  { id: 7, name: 'Creatives',        emoji: '🎨',  color: '#F97316', light: '#FFF7ED', teams: 8 },
+  { id: 8, name: 'Law',              emoji: '⚖️',  color: '#6366F1', light: '#EEF2FF', teams: 8 },
 ];
+
+const TrophyIcon = ({ color = '#E23F44', size = 18 }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M8 21h8M12 17v4M8 3h8v8a4 4 0 01-8 0V3z" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+    <Path d="M8 5H5a2 2 0 000 4h3M16 5h3a2 2 0 010 4h-3" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+    <Path d="M9 21h6" stroke={color} strokeWidth="2" strokeLinecap="round"/>
+  </Svg>
+);
+
+const ChevronIcon = ({ color = '#9CA3AF' }) => (
+  <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+    <Path d="M9 18l6-6-6-6" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+  </Svg>
+);
 
 export default function TeamsIndex() {
   return (
@@ -20,10 +34,28 @@ export default function TeamsIndex() {
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
     >
-      <Text style={styles.title}>Leagues</Text>
-      <Text style={styles.subtitle}>Select a degree to view the league table</Text>
+      {/* Header Banner */}
+      <View style={styles.heroBanner}>
+        <View style={styles.heroInner}>
+          <TrophyIcon color="white" size={32} />
+          <Text style={styles.heroTitle}>Leagues</Text>
+          <Text style={styles.heroSubtitle}>Select your faculty to view the league table</Text>
+        </View>
+        <View style={[styles.heroBubble, { width: 120, height: 120, top: -30, right: -20 }]} />
+        <View style={[styles.heroBubble, { width: 80, height: 80, bottom: -20, left: 30 }]} />
+      </View>
+
+      {/* Season Badge */}
+      <View style={styles.seasonRow}>
+        <View style={styles.seasonBadge}>
+          <Text style={styles.seasonText}>🏆 Season 2024 / 25</Text>
+        </View>
+        <Text style={styles.leagueCount}>{DEGREES.length} leagues</Text>
+      </View>
+
+      {/* League Cards */}
       <View style={styles.list}>
-        {DEGREES.map((degree) => (
+        {DEGREES.map((degree, index) => (
           <Pressable
             key={degree.id}
             onPress={() => router.push(`/Teams/league/${degree.id}`)}
@@ -32,11 +64,28 @@ export default function TeamsIndex() {
               pressed && styles.degreeCardPressed,
             ]}
           >
-            <Text style={styles.degreeLabel}>{degree.name}</Text>
-            <Text style={styles.degreeSubtext}>View table • Team 1 – Team 8</Text>
+            <View style={[styles.accentBar, { backgroundColor: degree.color }]} />
+
+            <View style={[styles.emojiContainer, { backgroundColor: degree.light }]}>
+              <Text style={styles.emoji}>{degree.emoji}</Text>
+            </View>
+
+            <View style={styles.cardBody}>
+              <Text style={styles.degreeLabel}>{degree.name}</Text>
+              <Text style={styles.degreeSubtext}>{degree.teams} teams · View table</Text>
+            </View>
+
+            <View style={styles.cardRight}>
+              <View style={[styles.positionBadge, { backgroundColor: degree.light }]}>
+                <Text style={[styles.positionText, { color: degree.color }]}>#{index + 1}</Text>
+              </View>
+              <ChevronIcon color={degree.color} />
+            </View>
           </Pressable>
         ))}
       </View>
+
+      <Text style={styles.footNote}>Tap a league to view standings & team details</Text>
     </ScrollView>
   );
 }
@@ -47,48 +96,136 @@ const styles = StyleSheet.create({
     backgroundColor: '#F5F7FA',
   },
   content: {
+    paddingBottom: 40,
+  },
+  heroBanner: {
+    backgroundColor: '#E23F44',
+    paddingTop: 60,
+    paddingBottom: 36,
+    paddingHorizontal: 24,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  heroInner: {
+    alignItems: 'center',
+    gap: 6,
+    zIndex: 1,
+  },
+  heroTitle: {
+    fontSize: 32,
+    fontWeight: '800',
+    color: 'white',
+    marginTop: 8,
+    letterSpacing: 0.5,
+  },
+  heroSubtitle: {
+    fontSize: 13,
+    color: 'rgba(255,255,255,0.85)',
+    textAlign: 'center',
+  },
+  heroBubble: {
+    position: 'absolute',
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+  },
+  seasonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 32,
+    paddingTop: 20,
+    paddingBottom: 12,
   },
-  title: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: '#1F2937',
-    marginBottom: 4,
+  seasonBadge: {
+    backgroundColor: '#FFF5F5',
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#FECACA',
   },
-  subtitle: {
-    fontSize: 14,
-    color: '#6B7280',
-    marginBottom: 20,
+  seasonText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#E23F44',
+  },
+  leagueCount: {
+    fontSize: 13,
+    color: '#9CA3AF',
+    fontWeight: '500',
   },
   list: {
-    marginTop: 4,
+    paddingHorizontal: 16,
+    gap: 10,
   },
   degreeCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderRadius: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    overflow: 'hidden',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
     elevation: 2,
-    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#F3F4F6',
   },
   degreeCardPressed: {
-    backgroundColor: '#F9FAFB',
+    opacity: 0.92,
+    transform: [{ scale: 0.99 }],
+  },
+  accentBar: {
+    width: 4,
+    alignSelf: 'stretch',
+  },
+  emojiContainer: {
+    width: 52,
+    height: 52,
+    borderRadius: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+    margin: 14,
+  },
+  emoji: {
+    fontSize: 24,
+  },
+  cardBody: {
+    flex: 1,
+    paddingVertical: 16,
   },
   degreeLabel: {
-    fontSize: 18,
-    fontWeight: '600',
+    fontSize: 16,
+    fontWeight: '700',
     color: '#1F2937',
-    marginBottom: 4,
+    marginBottom: 3,
   },
   degreeSubtext: {
-    fontSize: 13,
-    color: '#6B7280',
+    fontSize: 12,
+    color: '#9CA3AF',
+    fontWeight: '500',
+  },
+  cardRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingRight: 14,
+  },
+  positionBadge: {
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  positionText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  footNote: {
+    fontSize: 12,
+    color: '#C4C4C4',
+    textAlign: 'center',
+    marginTop: 24,
+    paddingHorizontal: 20,
   },
 });
