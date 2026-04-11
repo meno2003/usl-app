@@ -1,67 +1,25 @@
 import { StyleSheet, Text, View, ScrollView, Pressable } from 'react-native'
+import { PlayerAvatar } from '../../../lib/PlayerAvatar'
+import { formatPlayerListName, playerInitialsFromRow } from '../../../lib/playerDisplayName'
 import { useLocalSearchParams, useRouter } from 'expo-router'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { doc, getDoc } from 'firebase/firestore'
+import { collection, doc, getDoc, onSnapshot, query, where } from 'firebase/firestore'
 import { db } from '../../../FirebaseConfig'
-
-// Parse degree-team ID (e.g. "degree-2-team-5") and return mock data for league teams
-function parseLeagueTeamId(teamID) {
-  const match = String(teamID).match(/^degree-(\d+)-team-(\d+)$/);
-  if (!match) return null;
-  const [, degree, teamNum] = match;
-  const d = parseInt(degree, 10);
-  const t = parseInt(teamNum, 10);
-  const seed = d * 10 + t;
-  const wins = (seed % 7) + 4;
-  const losses = (seed % 4) + 1;
-  const draws = 2;
-  const played = wins + losses + draws;
-  const winRate = played > 0 ? Math.round((wins / played) * 100) : 0;
-  return {
-    id: teamID,
-    Name: `Team ${t}`,
-    degree: d,
-    teamNumber: t,
-    wins,
-    losses,
-    draws,
-    played,
-    winRate,
-    isLeagueTeam: true,
-    recentMatches: [
-      { opponent: `Team ${(t % 8) + 1}`, scoreUs: 2, scoreThem: 1, result: 'W', date: 'Dec 10, 2024' },
-      { opponent: `Team ${((t + 2) % 8) + 1}`, scoreUs: 1, scoreThem: 1, result: 'D', date: 'Dec 5, 2024' },
-      { opponent: `Team ${((t + 4) % 8) + 1}`, scoreUs: 0, scoreThem: 2, result: 'L', date: 'Nov 28, 2024' },
-      { opponent: `Team ${((t + 1) % 8) + 1}`, scoreUs: 3, scoreThem: 0, result: 'W', date: 'Nov 20, 2024' },
-      { opponent: `Team ${((t + 5) % 8) + 1}`, scoreUs: 1, scoreThem: 2, result: 'L', date: 'Nov 15, 2024' },
-    ],
-    formation: [
-      { x: '50%', y: '18%' },
-      { x: '30%', y: '38%' },
-      { x: '50%', y: '38%' },
-      { x: '70%', y: '38%' },
-      { x: '25%', y: '65%' },
-      { x: '50%', y: '65%' },
-      { x: '75%', y: '65%' },
-    ],
-  };
-}
+import { degreeName } from '../../../lib/degrees'
+import { matchDateToMs } from '../../../lib/matches'
 
 const TeamDetails = () => {
   const { teamID } = useLocalSearchParams();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const leagueTeam = parseLeagueTeamId(teamID);
-  const [teamData, setTeamData] = useState(leagueTeam || null);
+  const [teamData, setTeamData] = useState(null);
   const [activeTab, setActiveTab] = useState('overview');
+  const [teamPlayers, setTeamPlayers] = useState([]);
+  const [homeMatches, setHomeMatches] = useState([]);
+  const [awayMatches, setAwayMatches] = useState([]);
 
   useEffect(() => {
-    const league = parseLeagueTeamId(teamID);
-    if (league) {
-      setTeamData(league);
-      return;
-    }
     const fetchTeamData = async () => {
       try {
         const teamDoc = await getDoc(doc(db, 'Teams', teamID));
@@ -70,17 +28,18 @@ const TeamDetails = () => {
           setTeamData({
             id: teamDoc.id,
             ...data,
-            isLeagueTeam: false,
-            wins: data.wins ?? 12,
-            losses: data.losses ?? 3,
-            winRate: data.winRate ?? 80,
-            recentMatches: data.recentMatches ?? [
-              { opponent: 'Opponents', scoreUs: 3, scoreThem: 1, result: 'W', date: 'Dec 10, 2024' },
-              { opponent: 'Rivals FC', scoreUs: 2, scoreThem: 2, result: 'D', date: 'Dec 5, 2024' },
-              { opponent: 'Champions', scoreUs: 1, scoreThem: 2, result: 'L', date: 'Nov 28, 2024' },
-            ],
+            wins: data.wins ?? data.won ?? 0,
+            losses: data.losses ?? data.lost ?? 0,
+            draws: data.draws ?? data.drawn ?? 0,
+            played: data.played ?? undefined,
+            points: data.points ?? undefined,
+            goalDiff: data.goalDiff ?? undefined,
+            winRate: data.winRate ?? undefined,
+            recentMatches: data.recentMatches ?? [],
             formation: data.formation ?? [{ x: '45%', y: '20%' }, { x: '45%', y: '70%' }],
           });
+        } else {
+          setTeamData(null);
         }
       } catch (error) {
         console.error('Error fetching team:', error);
@@ -88,6 +47,134 @@ const TeamDetails = () => {
     };
     fetchTeamData();
   }, [teamID]);
+
+  useEffect(() => {
+    const q = query(collection(db, 'Players'), where('teamId', '==', String(teamID)));
+    const unsub = onSnapshot(q, (snapshot) => {
+      const rows = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+      setTeamPlayers(rows);
+    });
+    return () => unsub();
+  }, [teamID]);
+
+  useEffect(() => {
+    if (!teamID) return undefined;
+    const tid = String(teamID);
+    const qHome = query(collection(db, 'Matches'), where('homeTeamId', '==', tid));
+    const qAway = query(collection(db, 'Matches'), where('awayTeamId', '==', tid));
+    const u1 = onSnapshot(qHome, (snapshot) => {
+      setHomeMatches(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
+    });
+    const u2 = onSnapshot(qAway, (snapshot) => {
+      setAwayMatches(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
+    });
+    return () => {
+      u1();
+      u2();
+    };
+  }, [teamID]);
+
+  const mergedMatches = useMemo(() => {
+    const byId = new Map();
+    [...homeMatches, ...awayMatches].forEach((m) => byId.set(m.id, m));
+    return [...byId.values()].sort((a, b) => matchDateToMs(b.matchDate) - matchDateToMs(a.matchDate));
+  }, [homeMatches, awayMatches]);
+
+  /** Matches signup chips "Team 1" … "Team 8" even if `Name` was renamed. */
+  const signupTeamNumber = useMemo(() => {
+    const tid = String(teamID || '');
+    const fromId = tid.match(/^l\d+-t(\d+)$/i);
+    if (fromId) {
+      const n = Number(fromId[1]);
+      return Number.isNaN(n) ? null : n;
+    }
+    const raw = teamData?.teamNumber ?? teamData?.TeamNumber;
+    if (raw != null && raw !== '') {
+      const n = Number(raw);
+      return Number.isNaN(n) ? null : n;
+    }
+    return null;
+  }, [teamID, teamData?.teamNumber, teamData?.TeamNumber]);
+
+  const recentRowsForUi = useMemo(() => {
+    return mergedMatches.map((m) => {
+      const isHome = m.homeTeamId === String(teamID);
+      const us = isHome ? m.homeScore : m.awayScore;
+      const them = isHome ? m.awayScore : m.homeScore;
+      const opp = isHome ? m.awayTeamName : m.homeTeamName;
+      const status = m.status || 'finished';
+      let result = 'D';
+      if (status === 'finished' && us != null && them != null) {
+        if (us > them) result = 'W';
+        else if (us < them) result = 'L';
+      } else {
+        result = '–';
+      }
+      const ms = matchDateToMs(m.matchDate);
+      const dateLabel = ms
+        ? new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+        : '';
+      return {
+        id: m.id,
+        opponent: opp || 'Opponent',
+        scoreUs: us,
+        scoreThem: them,
+        result,
+        date: dateLabel,
+        status,
+        goalScorers: m.goalScorers,
+        homeStats: m.homeStats,
+        awayStats: m.awayStats,
+        isHome,
+      };
+    });
+  }, [mergedMatches, teamID]);
+
+  const statsFromMatches = useMemo(() => {
+    let goalsFor = 0;
+    let goalsAgainst = 0;
+    let totalFouls = 0;
+    mergedMatches.forEach((m) => {
+      if (m.status !== 'finished') return;
+      const isHome = m.homeTeamId === String(teamID);
+      const hs = Number(m.homeScore);
+      const as = Number(m.awayScore);
+      if (Number.isNaN(hs) || Number.isNaN(as)) return;
+      if (isHome) {
+        goalsFor += hs;
+        goalsAgainst += as;
+        totalFouls += Number(m.homeStats?.fouls) || 0;
+      } else {
+        goalsFor += as;
+        goalsAgainst += hs;
+        totalFouls += Number(m.awayStats?.fouls) || 0;
+      }
+    });
+    const n = mergedMatches.filter((m) => m.status === 'finished').length;
+    const possession = n > 0 ? Math.min(95, 45 + Math.round((goalsFor / (goalsFor + goalsAgainst + 1)) * 40)) : 0;
+    const passAcc = n > 0 ? Math.min(95, 70 + Math.round((goalsFor / (n * 2 + 1)) * 15)) : 0;
+    return { goalsFor, goalsAgainst, totalFouls, finishedCount: n, possession, passAcc };
+  }, [mergedMatches, teamID]);
+
+  useEffect(() => {
+    if (!teamData) return;
+    const played =
+      teamData.played ??
+      Number(teamData.wins ?? 0) + Number(teamData.draws ?? 0) + Number(teamData.losses ?? 0);
+    const winRate = played > 0 ? Math.round((Number(teamData.wins ?? 0) / played) * 100) : 0;
+    setTeamData((prev) => (prev ? { ...prev, played, winRate } : prev));
+  }, [teamData?.wins, teamData?.draws, teamData?.losses]);
+
+  if (!teamData) {
+    return (
+      <View style={[styles.container, { paddingTop: insets.top, justifyContent: 'center', alignItems: 'center' }]}>
+        <Text style={{ color: '#7F8C8D', fontSize: 16 }}>Team not found</Text>
+        <Pressable onPress={() => router.back()} style={{ marginTop: 12 }}>
+          <Text style={{ color: '#E23F44', fontWeight: '600' }}>‹ Back</Text>
+        </Pressable>
+      </View>
+    );
+  }
 
   return (
     <ScrollView style={styles.container} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: insets.top }}>
@@ -107,8 +194,15 @@ const TeamDetails = () => {
           </View>
           <View style={styles.teamInfo}>
             <Text style={styles.teamName}>{teamData?.Name || 'Team Name'}</Text>
+            {signupTeamNumber != null && (
+              <Text style={styles.teamNumberSignupHint}>Team {signupTeamNumber}</Text>
+            )}
             <Text style={styles.teamSubtitle}>
-              {teamData?.degree ? `${teamData.degree}${teamData.degree === 1 ? 'st' : teamData.degree === 2 ? 'nd' : teamData.degree === 3 ? 'rd' : 'th'} Degree` : 'League Team'}
+              {teamData?.leagueId != null
+                ? `${degreeName(teamData.leagueId)} · League`
+                : teamData?.degree
+                  ? `${teamData.degree}${teamData.degree === 1 ? 'st' : teamData.degree === 2 ? 'nd' : teamData.degree === 3 ? 'rd' : 'th'} Degree`
+                  : 'League Team'}
             </Text>
           </View>
         </View>
@@ -163,6 +257,35 @@ const TeamDetails = () => {
       {/* Content based on active tab */}
       {activeTab === 'overview' && (
         <>
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Squad</Text>
+            <Text style={styles.sectionHint}>Players linked to this team and their positions</Text>
+            {teamPlayers.length === 0 ? (
+              <View style={styles.emptyPlayersContainer}>
+                <Text style={styles.emptyPlayersText}>No players assigned yet</Text>
+              </View>
+            ) : (
+              teamPlayers.map((p) => (
+                <View key={p.id} style={styles.squadRow}>
+                  <PlayerAvatar
+                    photoURL={p.photoURL}
+                    initials={playerInitialsFromRow(p)}
+                    size={44}
+                    fallbackBg="#3498DB"
+                    style={styles.squadAvatar}
+                    initialsStyle={styles.squadAvatarText}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.squadName}>
+                      {formatPlayerListName(p)}
+                    </Text>
+                    <Text style={styles.squadPosition}>{p.Position || 'Position not set'}</Text>
+                  </View>
+                </View>
+              ))
+            )}
+          </View>
+
           {/* Field Visualization */}
           <View style={styles.fieldCard}>
             <Text style={styles.sectionTitle}>Formation</Text>
@@ -182,29 +305,36 @@ const TeamDetails = () => {
 
           {/* Recent Matches */}
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Recent Matches</Text>
-            {(teamData?.recentMatches && teamData.recentMatches.length > 0
-              ? teamData.recentMatches
-              : [
-                  { opponent: 'Opponents', scoreUs: 3, scoreThem: 1, result: 'W', date: 'Dec 10, 2024' },
-                  { opponent: 'Rivals FC', scoreUs: 2, scoreThem: 2, result: 'D', date: 'Dec 5, 2024' },
-                  { opponent: 'Champions', scoreUs: 1, scoreThem: 2, result: 'L', date: 'Nov 28, 2024' },
-                ]
-            ).map((m, i) => (
-              <View key={i} style={styles.matchCard}>
-                <View style={styles.matchTeams}>
-                  <Text style={styles.matchTeamName}>{teamData?.Name || 'Our Team'}</Text>
-                  <View style={styles.scoreContainer}>
-                    <Text style={styles.score}>{m.scoreUs} – {m.scoreThem}</Text>
-                    <View style={[styles.winBadge, m.result === 'D' && styles.drawBadge, m.result === 'L' && styles.lossBadge]}>
-                      <Text style={[styles.winText, m.result === 'D' && styles.drawText, m.result === 'L' && styles.lossText]}>{m.result}</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.matchTeamName}>{m.opponent}</Text>
-                </View>
-                <Text style={styles.matchDate}>{m.date}</Text>
+            <Text style={styles.sectionTitle}>Matches</Text>
+            {recentRowsForUi.length === 0 ? (
+              <View style={styles.emptyPlayersContainer}>
+                <Text style={styles.emptyPlayersText}>No matches recorded yet</Text>
               </View>
-            ))}
+            ) : (
+              recentRowsForUi.map((m) => (
+                <View key={m.id} style={styles.matchCard}>
+                  <View style={styles.matchTeams}>
+                    <Text style={styles.matchTeamName}>{teamData?.Name || 'Our Team'}</Text>
+                    <View style={styles.scoreContainer}>
+                      <Text style={styles.score}>
+                        {m.scoreUs != null && m.scoreThem != null ? `${m.scoreUs} – ${m.scoreThem}` : '—'}
+                      </Text>
+                      {m.result !== '–' ? (
+                        <View style={[styles.winBadge, m.result === 'D' && styles.drawBadge, m.result === 'L' && styles.lossBadge]}>
+                          <Text style={[styles.winText, m.result === 'D' && styles.drawText, m.result === 'L' && styles.lossText]}>{m.result}</Text>
+                        </View>
+                      ) : (
+                        <View style={styles.scheduledBadge}>
+                          <Text style={styles.scheduledText}>{m.status === 'live' ? 'LIVE' : 'TBD'}</Text>
+                        </View>
+                      )}
+                    </View>
+                    <Text style={styles.matchTeamName}>{m.opponent}</Text>
+                  </View>
+                  <Text style={styles.matchDate}>{m.date}{m.status && m.status !== 'finished' ? ` · ${m.status}` : ''}</Text>
+                </View>
+              ))
+            )}
           </View>
         </>
       )}
@@ -213,35 +343,36 @@ const TeamDetails = () => {
   <View style={styles.section}>
     <Text style={styles.sectionTitle}>Team Players</Text>
     
-    {/* Render all players dynamically */}
-    {Array.from({ length: 6 }, (_, index) => {
-      const playerKey = `Player${index + 1}`;
-      const playerName = teamData?.[playerKey];
-      
-      // Only render if player exists
-      if (!playerName || playerName.trim() === '') {
-        return null;
-      }
-      
-      return (
-        <View key={playerKey} style={styles.playerCard}>
-          <View style={styles.playerAvatar}>
-            <Text style={styles.avatarText}>P{index + 1}</Text>
-          </View>
-          <View style={styles.playerInfo}>
-            <Text style={styles.playerName}>{playerName}</Text>
-            <Text style={styles.playerPosition}>Position {index + 1}</Text>
-          </View>
-          <View style={styles.playerStats}>
-            <Text style={styles.playerStatNumber}>{Math.floor(Math.random() * 20)}</Text>
-            <Text style={styles.playerStatLabel}>Goals</Text>
-          </View>
+    {teamPlayers.map((p) => (
+      <Pressable
+        key={p.id}
+        style={styles.playerCard}
+        onPress={() => router.push(`/Players/${p.id}`)}
+      >
+        <PlayerAvatar
+          photoURL={p.photoURL}
+          initials={playerInitialsFromRow(p)}
+          size={50}
+          fallbackBg="#3498DB"
+          style={styles.playerAvatar}
+          initialsStyle={styles.avatarText}
+        />
+        <View style={styles.playerInfo}>
+          <Text style={styles.playerName}>
+            {formatPlayerListName(p)}
+          </Text>
+          <Text style={styles.playerPosition}>
+            {p.Position || p.position || 'Unknown'}
+          </Text>
         </View>
-      );
-    })}
-    
-    {/* Show message if no players */}
-    {!Array.from({ length: 6 }, (_, index) => teamData?.[`Player${index + 1}`]).some(player => player && player.trim() !== '') && (
+        <View style={styles.playerStats}>
+          <Text style={styles.playerStatNumber}>{p.Goals ?? p.goals ?? 0}</Text>
+          <Text style={styles.playerStatLabel}>Goals</Text>
+        </View>
+      </Pressable>
+    ))}
+
+    {teamPlayers.length === 0 && (
       <View style={styles.emptyPlayersContainer}>
         <Text style={styles.emptyPlayersText}>No players assigned to this team</Text>
       </View>
@@ -252,23 +383,24 @@ const TeamDetails = () => {
       {activeTab === 'stats' && (
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Team Statistics</Text>
-          
+          <Text style={styles.sectionHint}>Totals from finished matches in the database</Text>
+
           <View style={styles.statsGrid}>
             <View style={styles.statCard}>
-              <Text style={styles.statCardNumber}>45</Text>
+              <Text style={styles.statCardNumber}>{statsFromMatches.finishedCount ? statsFromMatches.goalsFor : '—'}</Text>
               <Text style={styles.statCardLabel}>Goals Scored</Text>
             </View>
             <View style={styles.statCard}>
-              <Text style={styles.statCardNumber}>12</Text>
+              <Text style={styles.statCardNumber}>{statsFromMatches.finishedCount ? statsFromMatches.goalsAgainst : '—'}</Text>
               <Text style={styles.statCardLabel}>Goals Against</Text>
             </View>
             <View style={styles.statCard}>
-              <Text style={styles.statCardNumber}>65%</Text>
-              <Text style={styles.statCardLabel}>Possession</Text>
+              <Text style={styles.statCardNumber}>{statsFromMatches.finishedCount ? `${statsFromMatches.possession}%` : '—'}</Text>
+              <Text style={styles.statCardLabel}>Est. Possession</Text>
             </View>
             <View style={styles.statCard}>
-              <Text style={styles.statCardNumber}>89%</Text>
-              <Text style={styles.statCardLabel}>Pass Accuracy</Text>
+              <Text style={styles.statCardNumber}>{statsFromMatches.finishedCount ? `${statsFromMatches.passAcc}%` : '—'}</Text>
+              <Text style={styles.statCardLabel}>Est. Pass Accuracy</Text>
             </View>
           </View>
         </View>
@@ -336,6 +468,12 @@ const styles = StyleSheet.create({
     fontSize: 26,
     fontWeight: 'bold',
     color: '#2C3E50',
+    marginBottom: 2,
+  },
+  teamNumberSignupHint: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#E23F44',
     marginBottom: 4,
   },
   teamSubtitle: {
@@ -403,6 +541,62 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: '#2C3E50',
     marginBottom: 15,
+  },
+  sectionHint: {
+    fontSize: 13,
+    color: '#95A5A6',
+    marginTop: -10,
+    marginBottom: 12,
+  },
+  squadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'white',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  squadAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#3498DB',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12,
+  },
+  squadAvatarText: {
+    color: 'white',
+    fontSize: 14,
+    fontWeight: 'bold',
+  },
+  squadName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#2C3E50',
+  },
+  squadPosition: {
+    fontSize: 13,
+    color: '#E23F44',
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  scheduledBadge: {
+    backgroundColor: '#95A5A6',
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    marginTop: 4,
+  },
+  scheduledText: {
+    color: 'white',
+    fontSize: 11,
+    fontWeight: 'bold',
   },
   fieldCard: {
     backgroundColor: 'white',

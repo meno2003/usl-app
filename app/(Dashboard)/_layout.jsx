@@ -1,6 +1,11 @@
 import { Tabs } from 'expo-router'
-import { StyleSheet, Text, View } from 'react-native'
+import { useEffect, useState } from 'react'
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
 import { Svg, Path, Circle, Ellipse, Rect } from 'react-native-svg'
+import { onAuthStateChanged } from 'firebase/auth'
+import { doc, getDoc } from 'firebase/firestore'
+import { auth, db } from '../../FirebaseConfig'
+import { ensureParticipantLeagueRecords } from '../../lib/ensureParticipantLeagueRecords'
 
 // Football icon
 const FootballIcon = ({ color, size = 24 }) => (
@@ -40,8 +45,76 @@ const AdminIcon = ({ color, size = 24 }) => (
   </Svg>
 )
 
+const ProfileIcon = ({ color, size = 24 }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Circle cx="12" cy="8" r="4" stroke={color} strokeWidth="1.8" />
+    <Path d="M4 20c0-3.2 3.6-5.8 8-5.8s8 2.6 8 5.8" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+  </Svg>
+)
+
+function ParticipantLeagueSync() {
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!user) return
+      try {
+        const snap = await getDoc(doc(db, 'Users', user.uid))
+        if (!snap.exists()) return
+        const u = snap.data()
+        if (u.role !== 'participant' || !u.teamId) return
+        await ensureParticipantLeagueRecords({
+          uid: user.uid,
+          username: u.username,
+          degreeId: u.degreeId,
+          degreeName: u.degreeName,
+          teamNumber: u.teamNumber,
+          teamId: u.teamId,
+          teamName: u.teamName,
+        })
+      } catch (e) {
+        console.warn('ensureParticipantLeagueRecords', e)
+      }
+    })
+    return () => unsub()
+  }, [])
+  return null
+}
+
 export default function RootLayout() {
+  const [isAdmin, setIsAdmin] = useState(false)
+  const [checkingRole, setCheckingRole] = useState(true)
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        setIsAdmin(false)
+        setCheckingRole(false)
+        return
+      }
+      try {
+        const snap = await getDoc(doc(db, 'Users', user.uid))
+        const data = snap.exists() ? snap.data() : {}
+        setIsAdmin(data?.IsAdmin === true)
+      } catch (error) {
+        console.warn('Failed to resolve role in tabs:', error)
+        setIsAdmin(false)
+      } finally {
+        setCheckingRole(false)
+      }
+    })
+    return () => unsub()
+  }, [])
+
+  if (checkingRole) {
+    return (
+      <View style={styles.loadingWrap}>
+        <ActivityIndicator size="large" color="#E23F44" />
+      </View>
+    )
+  }
+
   return (
+    <>
+    <ParticipantLeagueSync />
     <Tabs
       screenOptions={{
         tabBarActiveTintColor: '#E23F44',
@@ -91,13 +164,32 @@ export default function RootLayout() {
       <Tabs.Screen
         name="(Admin)/Dashboard"
         options={{
+          href: isAdmin ? '/(Admin)/Dashboard' : null,
           headerShown: false,
           tabBarLabel: 'Admin',
           tabBarIcon: ({ color }) => <AdminIcon color={color} size={24} />,
         }}
       />
+
+      <Tabs.Screen
+        name="Profile"
+        options={{
+          href: isAdmin ? null : '/Profile',
+          headerShown: false,
+          tabBarLabel: 'Profile',
+          tabBarIcon: ({ color }) => <ProfileIcon color={color} size={24} />,
+        }}
+      />
     </Tabs>
+    </>
   )
 }
 
-const styles = StyleSheet.create({})
+const styles = StyleSheet.create({
+  loadingWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#fff',
+  },
+})

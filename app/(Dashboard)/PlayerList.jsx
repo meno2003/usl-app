@@ -1,4 +1,6 @@
 import { StyleSheet, Text, View, ScrollView, FlatList, Pressable } from 'react-native'
+import { PlayerAvatar } from '../../lib/PlayerAvatar'
+import { formatPlayerListName, playerInitialsFromRow } from '../../lib/playerDisplayName'
 import { db } from '../../FirebaseConfig'
 import { collection, onSnapshot } from 'firebase/firestore'
 import { useEffect, useState } from 'react'
@@ -6,26 +8,44 @@ import { Link } from "expo-router"
 
 const PlayerLeaderboard = () => {
   const [players, setPlayers] = useState([]);
+  const [teamsById, setTeamsById] = useState({});
   const [filterType, setFilterType] = useState('all');
   
   useEffect(() => {
+    const teamsUnsub = onSnapshot(collection(db, 'Teams'), (snapshot) => {
+      const map = {};
+      snapshot.docs.forEach((d) => {
+        map[d.id] = { id: d.id, ...d.data() };
+      });
+      setTeamsById(map);
+    });
+
     const playerRef = onSnapshot(collection(db, 'Players'), snapshot => {
-      const playerData = snapshot.docs.map(doc => ({
-        id: doc.id,
-        name: doc.data().Name,
-        surname: doc.data().Surname,
-        rating: doc.data().Rating || 0,
-        position: doc.data().Position || 'Unknown',
-        team: doc.data().Team || 'Free Agent',
-        goals: doc.data().Goals || 0,
-        assists: doc.data().Assists || 0,
-      }));
+      const playerData = snapshot.docs.map((doc) => {
+        const d = doc.data();
+        return {
+          id: doc.id,
+          name: d.Name,
+          surname: d.Surname,
+          displayName: d.displayName || null,
+          rating: d.Rating || 0,
+          position: d.Position || 'Unknown',
+          teamId: d.teamId || null,
+          team: d.Team || null,
+          goals: d.Goals || 0,
+          assists: d.Assists || 0,
+          photoURL: d.photoURL || null,
+        };
+      });
       
       const sortedPlayers = playerData.sort((a, b) => b.rating - a.rating);
       setPlayers(sortedPlayers);
     });
     
-    return () => playerRef();
+    return () => {
+      teamsUnsub();
+      playerRef();
+    };
   }, []);
 
   const getFilteredPlayers = () => {
@@ -76,24 +96,32 @@ const PlayerLeaderboard = () => {
                 )}
               </View>
 
-              <View style={[
-                styles.playerAvatar,
-                isTopThree && styles.topPlayerAvatar
-              ]}>
-                <Text style={styles.avatarText}>
-                  {item.name?.charAt(0)}{item.surname?.charAt(0)}
-                </Text>
-              </View>
+              <PlayerAvatar
+                photoURL={item.photoURL}
+                initials={playerInitialsFromRow({
+                  Name: item.name,
+                  Surname: item.surname,
+                  displayName: item.displayName,
+                })}
+                size={50}
+                fallbackBg={isTopThree ? '#FF6B6B' : '#E23F44'}
+                style={[styles.playerAvatar, isTopThree && styles.topPlayerAvatar]}
+                initialsStyle={styles.avatarText}
+              />
 
               <View style={styles.playerInfo}>
                 <Text style={[
                   styles.playerName,
                   isTopThree && styles.topPlayerName
                 ]}>
-                  {item.name} {item.surname}
+                  {formatPlayerListName({
+                    Name: item.name,
+                    Surname: item.surname,
+                    displayName: item.displayName,
+                  })}
                 </Text>
                 <Text style={styles.playerDetails}>
-                  {item.position} • {item.team}
+                  {item.position} • {(item.teamId && teamsById[item.teamId]?.Name) || item.team || 'Free Agent'}
                 </Text>
                 <View style={styles.statsRow}>
                   <Text style={styles.miniStat}>⚽ {item.goals}</Text>

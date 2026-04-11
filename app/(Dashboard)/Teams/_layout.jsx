@@ -24,17 +24,7 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#FDF2F8',
-  },
-  header: {
-    backgroundColor: 'white',
-    paddingTop: 15,
-    paddingBottom: 10,
-    alignItems: 'left',
-    borderBottomWidth: 1,
-    borderBottomColor: '#FCE7F3',
-  },
-  title: {
-    fontSize: 35,
+  
     color: 'black',
     margin: 20,
   },

@@ -8,10 +8,10 @@ export default function Start() {
         <View style={styles.content}>
         <Image style={styles.Logo} source={Logo} />
               <View style={styles.card}>
-      <Link style={styles.text} href="/LoginPage">Log in :) </Link>
+      <Link style={styles.text} href="/LoginPage">Log In </Link>
       </View>
       <View style={styles.card}>
-      <Text style={styles.text}>Create Account </Text>
+      <Link style={styles.text} href="/SignupRole">Create Account</Link>
       </View>
       </View>
     </View>

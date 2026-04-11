@@ -1,5 +1,8 @@
 import { StyleSheet, Text, View, ScrollView, Pressable } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { db } from '../../../../FirebaseConfig';
 
 // Named degree labels
 const DEGREE_LABELS = {
@@ -15,27 +18,56 @@ const DEGREE_LABELS = {
 
 const getDegreeLabel = (n) => DEGREE_LABELS[n] || `Degree ${n}`;
 
-// Mock league table data per degree (replace with Firebase later)
-function getTableForDegree(degree) {
-  return Array.from({ length: 8 }, (_, i) => ({
-    position: i + 1,
-    name: `Team ${i + 1}`,
-    played: 14,
-    won: Math.max(0, 7 - i + (degree % 3)),
-    drawn: 2,
-    lost: Math.max(0, 5 + i - (degree % 3)),
-    points: Math.max(0, (7 - i + (degree % 3)) * 3 + 2),
-    goalDiff: (4 - i) * 2 + (degree % 2),
-  }))
-    .sort((a, b) => b.points - a.points)
-    .map((row, idx) => ({ ...row, position: idx + 1 }));
-}
-
 export default function LeagueTableScreen() {
   const { degree } = useLocalSearchParams();
   const degreeNum = parseInt(degree, 10) || 1;
-  const table = getTableForDegree(degreeNum);
   const degreeLabel = getDegreeLabel(degreeNum);
+
+  const [teams, setTeams] = useState([]);
+
+  useEffect(() => {
+    const q = query(
+      collection(db, 'Teams'),
+      where('leagueId', '==', degreeNum),
+    );
+
+    const unsub = onSnapshot(q, (snapshot) => {
+      const rows = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+      setTeams(rows);
+    });
+
+    return () => unsub();
+  }, [degreeNum]);
+
+  const table = useMemo(() => {
+    const normalized = teams.map((t) => {
+      const won = Number(t.won ?? t.wins ?? 0);
+      const drawn = Number(t.drawn ?? t.draws ?? 0);
+      const lost = Number(t.lost ?? t.losses ?? 0);
+      const played = Number(t.played ?? won + drawn + lost);
+      const goalDiff = Number(t.goalDiff ?? t.gd ?? 0);
+      const points = Number(t.points ?? won * 3 + drawn);
+
+      return {
+        id: t.id,
+        name: t.Name || t.name || 'Unnamed Team',
+        played,
+        won,
+        drawn,
+        lost,
+        points,
+        goalDiff,
+      };
+    });
+
+    normalized.sort((a, b) => {
+      if (b.points !== a.points) return b.points - a.points;
+      if (b.goalDiff !== a.goalDiff) return b.goalDiff - a.goalDiff;
+      return String(a.name).localeCompare(String(b.name));
+    });
+
+    return normalized.map((row, idx) => ({ ...row, position: idx + 1 }));
+  }, [teams]);
 
   return (
     <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
@@ -64,14 +96,17 @@ export default function LeagueTableScreen() {
           <Text style={[styles.th, styles.colSmall]}>GD</Text>
         </View>
 
-        {table.map((row) => (
+        {table.length === 0 ? (
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyTitle}>No teams yet</Text>
+            <Text style={styles.emptySubtitle}>
+              Teams appear when participants join this league or when they are added in Admin.
+            </Text>
+          </View>
+        ) : table.map((row) => (
           <Pressable
-            key={row.position}
-            onPress={() =>
-              router.push(
-                `/Teams/degree-${degreeNum}-team-${row.name.replace('Team ', '')}`,
-              )
-            }
+            key={row.id}
+            onPress={() => router.push(`/Teams/${row.id}`)}
             style={({ pressed }) => [
               styles.tableRow,
               pressed && styles.tableRowPressed,
@@ -201,6 +236,22 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 16,
     marginBottom: 24,
+  },
+  emptyState: {
+    paddingVertical: 30,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#111827',
+    marginBottom: 6,
+  },
+  emptySubtitle: {
+    fontSize: 12,
+    color: '#9CA3AF',
+    textAlign: 'center',
   },
 });
 

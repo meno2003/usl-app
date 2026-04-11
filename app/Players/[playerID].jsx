@@ -1,4 +1,5 @@
 import { StyleSheet, Text, View, ScrollView, Pressable, Modal, Alert } from 'react-native'
+import { PlayerAvatar } from '../../lib/PlayerAvatar'
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -40,7 +41,8 @@ const PlayerDetails = () => {
             redCards: data.RedCards || 0,
             totalRatingPoints: data.totalRatingPoints || 0,
             ratingCount: data.ratingCount || 0,
-            userRatings: data.userRatings || {}
+            userRatings: data.userRatings || {},
+            photoURL: data.photoURL || null,
           });
           
           // Check if current user has already rated
@@ -143,11 +145,14 @@ const PlayerDetails = () => {
           >
             <Text style={styles.backButtonText}>‹ Back</Text>
           </Pressable>
-          <View style={styles.playerAvatar}>
-            <Text style={styles.avatarText}>
-              {player.name?.charAt(0)}{player.surname?.charAt(0)}
-            </Text>
-          </View>
+          <PlayerAvatar
+            photoURL={player.photoURL}
+            initials={`${player.name?.charAt(0) || '?'}${player.surname?.charAt(0) || ''}`}
+            size={100}
+            fallbackBg="#FFFFFF"
+            style={styles.playerAvatar}
+            initialsStyle={styles.avatarText}
+          />
         </View>
         
         <View style={styles.playerInfoSection}>

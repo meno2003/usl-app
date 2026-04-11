@@ -1,79 +1,51 @@
 import { StyleSheet, Text, View, ScrollView, SafeAreaView, Pressable, Image } from 'react-native'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { collection, onSnapshot } from 'firebase/firestore'
+import { router } from 'expo-router'
 import { db } from '../../FirebaseConfig'
+import { normalizeMatchForHome } from '../../lib/matches'
+import { formatPlayerListName, playerInitialsFromRow } from '../../lib/playerDisplayName'
 import Logo from '../../assets/Temp-logo.png'
 
 const Home = () => {
   const [activeTab, setActiveTab] = useState('live');
-  const [matches, setMatches] = useState([]);
   const [teams, setTeams] = useState([]);
+  const [players, setPlayers] = useState([]);
+  const [rawMatches, setRawMatches] = useState([]);
 
-  const sampleMatches = [
-    {
-      id: '1',
-      team1: 'Team 1',
-      team2: 'Team 7',
-      score1: 2,
-      score2: 1,
-      status: 'live',
-      minute: '67\'',
-      league: 'ENGINEERING QUALIFIERS',
-      date: '2024-12-15',
-      time: '15:30'
-    },
-    {
-      id: '2',
-      team1: 'Team 3',
-      team2: 'Team 4',
-      score1: 1,
-      score2: 1,
-      status: 'live',
-      minute: '45+2\'',
-      league: 'ACCOUNTING QUALIFIERS',
-      date: '2024-12-15',
-      time: '21:00'
-    },
-    {
-      id: '3',
-      team1: 'ENGINEERING',
-      team2: 'COMPUTER SCIENCE',
-      score1: null,
-      score2: null,
-      status: 'upcoming',
-      minute: '',
-      league: 'CHAMPIONSHIP FINAL',
-      date: '2026-3-15',
-      time: '1:30'
-    },
-    {
-      id: '4',
-      team1: 'BUSINESS',
-      team2: 'ACCOUNTING',
-      score1: 3,
-      score2: 0,
-      status: 'finished',
-      minute: 'FT',
-      league: 'Bundesliga',
-      date: '2024-12-14',
-      time: '18:30'
-    }
-  ];
+  const displayMatches = useMemo(
+    () => rawMatches.map((m) => normalizeMatchForHome(m)),
+    [rawMatches],
+  );
+
+  useEffect(() => {
+    const unsubMatches = onSnapshot(collection(db, 'Matches'), (snapshot) => {
+      setRawMatches(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
+    });
+    return () => unsubMatches();
+  }, []);
 
   useEffect(() => {
     const teamsUnsubscribe = onSnapshot(collection(db, 'Teams'), (snapshot) => {
-      const teamData = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
+      const teamData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setTeams(teamData);
     });
 
-    return () => teamsUnsubscribe();
+    const playersUnsubscribe = onSnapshot(collection(db, 'Players'), snapshot => {
+      const playerData = snapshot.docs.map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+        rating: doc.data().Rating || 0,
+        position: doc.data().Position || 'Unknown',
+      }));
+      setPlayers(playerData.sort((a, b) => b.rating - a.rating));
+    });
+
+    return () => { teamsUnsubscribe(); playersUnsubscribe(); };
   }, []);
 
-  const filteredMatches = sampleMatches.filter(match => {
+  const filteredMatches = displayMatches.filter((match) => {
     if (activeTab === 'live') return match.status === 'live';
     if (activeTab === 'upcoming') return match.status === 'upcoming';
     if (activeTab === 'finished') return match.status === 'finished';
@@ -85,17 +57,180 @@ const Home = () => {
     const today = new Date();
     const tomorrow = new Date(today);
     tomorrow.setDate(tomorrow.getDate() + 1);
-
     if (date.toDateString() === today.toDateString()) return 'Today';
     if (date.toDateString() === tomorrow.toDateString()) return 'Tomorrow';
     return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   };
 
+  const getRatingColor = (rating) => {
+    if (rating >= 8) return '#22c55e';
+    if (rating >= 6) return '#f59e0b';
+    if (rating > 0) return '#ef4444';
+    return '#6B7280';
+  };
+
+  // ─── Featured Pitch ────────────────────────────────────────────────
+  const renderFeaturedPitch = () => {
+    const featuredMatch =
+      displayMatches.find((m) => m.status === 'finished') || displayMatches[0] || null;
+    if (!featuredMatch) return null;
+
+    // 6 players per side: GK, DEF, DEF, MID, ATT, ATT
+    const teamA = players.slice(0, 6);
+    const teamB = players.slice(6, 12);
+
+    // Formation rows for Team A (attacking upward — bottom half)
+    // Each row: array of player indices from teamA
+    // Pitch is rendered top-to-bottom:
+    //   row 0 (top)    = Team B attackers
+    //   row 1          = Team B midfielder
+    //   row 2          = Team B defenders
+    //   row 3 (center) = Team B GK / Team A GK dividing line
+    //   row 4          = Team A defenders
+    //   row 5          = Team A midfielder
+    //   row 6 (bottom) = Team A attackers
+
+    const formationRows = [
+      // Team B (top half, facing down)
+      { players: [teamB[4], teamB[5]],         label: 'ATT', side: 'B' },
+      { players: [teamB[3]],                   label: 'MID', side: 'B' },
+      { players: [teamB[1], teamB[2]],         label: 'DEF', side: 'B' },
+      { players: [teamB[0]],                   label: 'GK',  side: 'B' },
+      // Team A (bottom half, facing up)
+      { players: [teamA[0]],                   label: 'GK',  side: 'A' },
+      { players: [teamA[1], teamA[2]],         label: 'DEF', side: 'A' },
+      { players: [teamA[3]],                   label: 'MID', side: 'A' },
+      { players: [teamA[4], teamA[5]],         label: 'ATT', side: 'A' },
+    ];
+
+    const renderPlayerDot = (player, side) => {
+      if (!player) return (
+        <View style={styles.playerSlot} key={Math.random()}>
+          <View style={[styles.playerBubble, { backgroundColor: 'rgba(255,255,255,0.15)' }]}>
+            <Text style={styles.playerInitials}>?</Text>
+          </View>
+          <View style={styles.ratingBadge}>
+            <Text style={styles.ratingBadgeText}>-</Text>
+          </View>
+          <Text style={styles.playerDotName}>TBD</Text>
+        </View>
+      );
+
+      const listLabel = formatPlayerListName(player);
+      const initials = playerInitialsFromRow(player);
+      const ratingColor = getRatingColor(player.rating);
+      const teamColor = side === 'A' ? '#E23F44' : '#3B82F6';
+
+      return (
+        <Pressable
+          key={player.id}
+          style={styles.playerSlot}
+          onPress={() => router.push(`/Players/${player.id}`)}
+        >
+          <View style={[styles.playerBubble, { borderColor: teamColor }]}>
+            {player.photoURL ? (
+              <Image
+                source={{ uri: player.photoURL }}
+                style={styles.playerBubbleImage}
+                resizeMode="cover"
+              />
+            ) : (
+              <Text style={styles.playerInitials}>{initials}</Text>
+            )}
+          </View>
+          <View style={[styles.ratingBadge, { backgroundColor: ratingColor }]}>
+            <Text style={styles.ratingBadgeText}>
+            {player.rating > 0 ? Number(player.rating).toFixed(1) : '-'}
+            </Text>
+          </View>
+          <Text style={styles.playerDotName} numberOfLines={1}>
+            {listLabel || '?'}
+          </Text>
+        </Pressable>
+      );
+    };
+
+    return (
+      <View style={styles.featuredSection}>
+        {/* Match header */}
+        <View style={styles.featuredHeader}>
+          <View style={styles.featuredTeamSide}>
+            <View style={[styles.featuredTeamBadge, { backgroundColor: '#FEF2F2' }]}>
+              <Text style={[styles.featuredTeamInitial, { color: '#E23F44' }]}>
+                {featuredMatch.team1.substring(0, 2).toUpperCase()}
+              </Text>
+            </View>
+            <Text style={styles.featuredTeamLabel} numberOfLines={1}>
+              {featuredMatch.team1}
+            </Text>
+          </View>
+
+          <View style={styles.featuredScoreBlock}>
+            <View style={styles.featuredScoreRow}>
+              <Text style={styles.featuredScoreNum}>
+                {featuredMatch.score1 != null ? featuredMatch.score1 : '—'}
+              </Text>
+              <Text style={styles.featuredScoreDash}> – </Text>
+              <Text style={styles.featuredScoreNum}>
+                {featuredMatch.score2 != null ? featuredMatch.score2 : '—'}
+              </Text>
+            </View>
+            <View style={styles.featuredFTBadge}>
+              <Text style={styles.featuredFTText}>FT</Text>
+            </View>
+            <Text style={styles.featuredLeagueName}>{featuredMatch.league}</Text>
+          </View>
+
+          <View style={[styles.featuredTeamSide, { alignItems: 'flex-end' }]}>
+            <View style={[styles.featuredTeamBadge, { backgroundColor: '#EFF6FF' }]}>
+              <Text style={[styles.featuredTeamInitial, { color: '#3B82F6' }]}>
+                {featuredMatch.team2.substring(0, 2).toUpperCase()}
+              </Text>
+            </View>
+            <Text style={[styles.featuredTeamLabel, { textAlign: 'right' }]} numberOfLines={1}>
+              {featuredMatch.team2}
+            </Text>
+          </View>
+        </View>
+
+        {/* Pitch */}
+        <View style={styles.pitch}>
+          {/* Pitch markings */}
+          <View style={styles.pitchTopBox} />
+          <View style={styles.pitchBottomBox} />
+          <View style={styles.pitchCenterLine} />
+          <View style={styles.pitchCenterCircle} />
+          <View style={styles.pitchCenterDot} />
+
+          {/* Formation rows */}
+          <View style={styles.formationContainer}>
+            {formationRows.map((row, rowIdx) => (
+              <View key={rowIdx} style={styles.formationRow}>
+                {row.players.map((p, i) => renderPlayerDot(p, row.side))}
+              </View>
+            ))}
+          </View>
+        </View>
+
+        {/* Team colour legend */}
+        <View style={styles.pitchLegend}>
+          <View style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: '#E23F44' }]} />
+            <Text style={styles.legendText}>{featuredMatch.team1}</Text>
+          </View>
+          <Text style={styles.legendHint}>Tap a player to rate</Text>
+          <View style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: '#3B82F6' }]} />
+            <Text style={styles.legendText}>{featuredMatch.team2}</Text>
+          </View>
+        </View>
+      </View>
+    );
+  };
+
+  // ─── Regular match card ────────────────────────────────────────────
   const renderMatchCard = (match, isMain = false) => (
-    <Pressable
-      key={match.id}
-      style={isMain ? styles.mainMatchCard : styles.matchCard}
-    >
+    <Pressable key={match.id} style={isMain ? styles.mainMatchCard : styles.matchCard}>
       <View style={styles.matchHeader}>
         <Text style={styles.leagueText}>{match.league}</Text>
         <View style={styles.timeContainer}>
@@ -117,13 +252,9 @@ const Home = () => {
         <View style={styles.teamContainer}>
           <View style={styles.teamInfo}>
             <View style={styles.teamLogo}>
-              <Text style={styles.teamLogoText}>
-                {match.team1.substring(0, 2).toUpperCase()}
-              </Text>
+              <Text style={styles.teamLogoText}>{match.team1.substring(0, 2).toUpperCase()}</Text>
             </View>
-            <Text style={[styles.teamName, isMain && styles.mainTeamName]}>
-              {match.team1}
-            </Text>
+            <Text style={[styles.teamName, isMain && styles.mainTeamName]}>{match.team1}</Text>
           </View>
           <Text style={[styles.score, isMain && styles.mainScore]}>
             {match.score1 !== null ? match.score1 : '-'}
@@ -140,29 +271,23 @@ const Home = () => {
           </Text>
           <View style={styles.teamInfo}>
             <View style={styles.teamLogo}>
-              <Text style={styles.teamLogoText}>
-                {match.team2.substring(0, 2).toUpperCase()}
-              </Text>
+              <Text style={styles.teamLogoText}>{match.team2.substring(0, 2).toUpperCase()}</Text>
             </View>
-            <Text style={[styles.teamName, isMain && styles.mainTeamName]}>
-              {match.team2}
-            </Text>
+            <Text style={[styles.teamName, isMain && styles.mainTeamName]}>{match.team2}</Text>
           </View>
         </View>
       </View>
     </Pressable>
   );
 
+  // ─── Render ────────────────────────────────────────────────────────
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.container}>
-
-        {/* Header with logo — single, centered */}
         <View style={styles.header}>
           <Image source={Logo} style={styles.logo} />
         </View>
 
-        {/* Tab Navigation */}
         <View style={styles.tabContainer}>
           {['live', 'upcoming', 'finished'].map((tab) => (
             <Pressable
@@ -173,14 +298,13 @@ const Home = () => {
               <Text
                 style={[styles.tabText, activeTab === tab && styles.activeTabText]}
                 numberOfLines={1}
-                ellipsizeMode="tail"
               >
                 {tab.charAt(0).toUpperCase() + tab.slice(1)}
               </Text>
-              {tab === 'live' && sampleMatches.filter(m => m.status === 'live').length > 0 && (
+              {tab === 'live' && displayMatches.filter((m) => m.status === 'live').length > 0 && (
                 <View style={styles.tabBadge}>
                   <Text style={styles.tabBadgeText}>
-                    {sampleMatches.filter(m => m.status === 'live').length}
+                    {displayMatches.filter((m) => m.status === 'live').length}
                   </Text>
                 </View>
               )}
@@ -188,20 +312,17 @@ const Home = () => {
           ))}
         </View>
 
-        {/* Matches List */}
-        <ScrollView
-          style={styles.matchesList}
-          showsVerticalScrollIndicator={false}
-        >
+        <ScrollView style={styles.matchesList} showsVerticalScrollIndicator={false}>
+          {/* Featured pitch always shown at top */}
+          {renderFeaturedPitch()}
+
           {filteredMatches.length > 0 ? (
             filteredMatches.map((match, index) =>
               renderMatchCard(match, index === 0 && activeTab === 'live')
             )
           ) : (
             <View style={styles.emptyContainer}>
-              <Text style={styles.emptyText}>
-                No {activeTab} matches at the moment
-              </Text>
+              <Text style={styles.emptyText}>No {activeTab} matches at the moment</Text>
             </View>
           )}
 
@@ -210,11 +331,11 @@ const Home = () => {
               <Text style={styles.statsTitle}>Today's Stats</Text>
               <View style={styles.statsGrid}>
                 <View style={styles.statCard}>
-                  <Text style={styles.statNumber}>{sampleMatches.filter(m => m.status === 'live').length}</Text>
+                  <Text style={styles.statNumber}>{displayMatches.filter((m) => m.status === 'live').length}</Text>
                   <Text style={styles.statLabel}>Live Matches</Text>
                 </View>
                 <View style={styles.statCard}>
-                  <Text style={styles.statNumber}>{sampleMatches.filter(m => m.status === 'finished').length}</Text>
+                  <Text style={styles.statNumber}>{displayMatches.filter((m) => m.status === 'finished').length}</Text>
                   <Text style={styles.statLabel}>Completed</Text>
                 </View>
                 <View style={styles.statCard}>
@@ -224,6 +345,8 @@ const Home = () => {
               </View>
             </View>
           )}
+
+          <View style={{ height: 30 }} />
         </ScrollView>
       </SafeAreaView>
     </SafeAreaProvider>
@@ -270,17 +393,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
   },
-  activeTab: {
-    backgroundColor: '#E23F44',
-  },
-  tabText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#6B7280',
-  },
-  activeTabText: {
-    color: 'white',
-  },
+  activeTab: { backgroundColor: '#E23F44' },
+  tabText: { fontSize: 14, fontWeight: '600', color: '#6B7280' },
+  activeTabText: { color: 'white' },
   tabBadge: {
     backgroundColor: '#EF4444',
     borderRadius: 10,
@@ -288,20 +403,259 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     marginLeft: 5,
   },
-  tabBadgeText: {
-    color: 'white',
-    fontSize: 12,
-    fontWeight: 'bold',
+  tabBadgeText: { color: 'white', fontSize: 12, fontWeight: 'bold' },
+  matchesList: { flex: 1, paddingHorizontal: 16 },
+
+  // ── Featured section ──
+  featuredSection: {
+    backgroundColor: 'white',
+    borderRadius: 20,
+    marginTop: 16,
+    marginBottom: 8,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 4,
   },
-  matchesList: {
+  featuredHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3F4F6',
+  },
+  featuredTeamSide: {
     flex: 1,
-    paddingHorizontal: 20,
+    alignItems: 'flex-start',
+    gap: 6,
   },
+  featuredTeamBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  featuredTeamInitial: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  featuredTeamLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#374151',
+    maxWidth: 80,
+  },
+  featuredScoreBlock: {
+    alignItems: 'center',
+    gap: 2,
+  },
+  featuredScoreRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  featuredScoreNum: {
+    fontSize: 32,
+    fontWeight: '900',
+    color: '#111827',
+  },
+  featuredScoreDash: {
+    fontSize: 24,
+    fontWeight: '300',
+    color: '#9CA3AF',
+  },
+  featuredFTBadge: {
+    backgroundColor: '#F3F4F6',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 2,
+    marginTop: 2,
+  },
+  featuredFTText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#6B7280',
+    letterSpacing: 1,
+  },
+  featuredLeagueName: {
+    fontSize: 10,
+    color: '#9CA3AF',
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginTop: 2,
+  },
+
+  // ── Pitch ──
+  pitch: {
+    backgroundColor: '#16a34a',
+    marginHorizontal: 0,
+    position: 'relative',
+    paddingVertical: 12,
+  },
+  pitchTopBox: {
+    position: 'absolute',
+    top: 8,
+    left: '25%',
+    right: '25%',
+    height: 30,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.4)',
+    borderTopWidth: 0,
+  },
+  pitchBottomBox: {
+    position: 'absolute',
+    bottom: 8,
+    left: '25%',
+    right: '25%',
+    height: 30,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.4)',
+    borderBottomWidth: 0,
+  },
+  pitchCenterLine: {
+    position: 'absolute',
+    top: '50%',
+    left: 12,
+    right: 12,
+    height: 1.5,
+    backgroundColor: 'rgba(255,255,255,0.4)',
+  },
+  pitchCenterCircle: {
+    position: 'absolute',
+    top: '50%',
+    left: '50%',
+    width: 60,
+    height: 60,
+    marginLeft: -30,
+    marginTop: -30,
+    borderRadius: 30,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.4)',
+  },
+  pitchCenterDot: {
+    position: 'absolute',
+    top: '50%',
+    left: '50%',
+    width: 6,
+    height: 6,
+    marginLeft: -3,
+    marginTop: -3,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.6)',
+  },
+  formationContainer: {
+    flexDirection: 'column',
+    paddingVertical: 8,
+    gap: 4,
+  },
+  formationRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-evenly',
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+
+  // ── Player dot ──
+  playerSlot: {
+    alignItems: 'center',
+    width: 52,
+  },
+  playerBubble: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2.5,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 3,
+    elevation: 4,
+  },
+  playerBubbleImage: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 17,
+  },
+  playerInitials: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#1F2937',
+  },
+  ratingBadge: {
+    marginTop: -6,
+    borderRadius: 6,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    minWidth: 28,
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.2,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  ratingBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: 'white',
+  },
+  playerDotName: {
+    marginTop: 3,
+    fontSize: 9,
+    fontWeight: '600',
+    color: 'white',
+    textAlign: 'center',
+    textShadowColor: 'rgba(0,0,0,0.6)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
+    maxWidth: 52,
+  },
+
+  // ── Legend ──
+  pitchLegend: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
+  },
+  legendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  legendDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  legendText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#374151',
+  },
+  legendHint: {
+    fontSize: 10,
+    color: '#9CA3AF',
+  },
+
+  // ── Regular match cards ──
   mainMatchCard: {
     backgroundColor: 'white',
     borderRadius: 20,
     padding: 20,
-    marginVertical: 15,
+    marginVertical: 8,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.1,
@@ -314,7 +668,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'white',
     borderRadius: 15,
     padding: 16,
-    marginVertical: 8,
+    marginVertical: 6,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
@@ -349,16 +703,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#EF4444',
     marginRight: 4,
   },
-  liveText: {
-    fontSize: 11,
-    fontWeight: 'bold',
-    color: '#EF4444',
-  },
-  timeText: {
-    fontSize: 12,
-    color: '#6B7280',
-    fontWeight: '500',
-  },
+  liveText: { fontSize: 11, fontWeight: 'bold', color: '#EF4444' },
+  timeText: { fontSize: 12, color: '#6B7280', fontWeight: '500' },
   matchContent: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -383,20 +729,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginRight: 10,
   },
-  teamLogoText: {
-    color: 'white',
-    fontSize: 12,
-    fontWeight: 'bold',
-  },
-  teamName: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#1F2937',
-    flex: 1,
-  },
-  mainTeamName: {
-    fontSize: 16,
-  },
+  teamLogoText: { color: 'white', fontSize: 12, fontWeight: 'bold' },
+  teamName: { fontSize: 14, fontWeight: '600', color: '#1F2937', flex: 1 },
+  mainTeamName: { fontSize: 16 },
   score: {
     fontSize: 18,
     fontWeight: 'bold',
@@ -404,40 +739,14 @@ const styles = StyleSheet.create({
     minWidth: 25,
     textAlign: 'center',
   },
-  mainScore: {
-    fontSize: 24,
-  },
-  vsContainer: {
-    paddingHorizontal: 15,
-  },
-  vsText: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: '#9CA3AF',
-  },
-  emptyContainer: {
-    alignItems: 'center',
-    paddingVertical: 50,
-  },
-  emptyText: {
-    fontSize: 16,
-    color: '#6B7280',
-    textAlign: 'center',
-  },
-  statsSection: {
-    marginTop: 30,
-    marginBottom: 20,
-  },
-  statsTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#1F2937',
-    marginBottom: 15,
-  },
-  statsGrid: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
+  mainScore: { fontSize: 24 },
+  vsContainer: { paddingHorizontal: 15 },
+  vsText: { fontSize: 10, fontWeight: '600', color: '#9CA3AF' },
+  emptyContainer: { alignItems: 'center', paddingVertical: 50 },
+  emptyText: { fontSize: 16, color: '#6B7280', textAlign: 'center' },
+  statsSection: { marginTop: 20, marginBottom: 10 },
+  statsTitle: { fontSize: 18, fontWeight: 'bold', color: '#1F2937', marginBottom: 15 },
+  statsGrid: { flexDirection: 'row', justifyContent: 'space-between' },
   statCard: {
     backgroundColor: 'white',
     borderRadius: 12,
@@ -451,15 +760,6 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 3,
   },
-  statNumber: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#E23F44',
-    marginBottom: 4,
-  },
-  statLabel: {
-    fontSize: 12,
-    color: '#6B7280',
-    textAlign: 'center',
-  },
+  statNumber: { fontSize: 20, fontWeight: 'bold', color: '#E23F44', marginBottom: 4 },
+  statLabel: { fontSize: 12, color: '#6B7280', textAlign: 'center' },
 });

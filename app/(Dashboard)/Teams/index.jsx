@@ -1,17 +1,10 @@
 import { StyleSheet, Text, View, Pressable, ScrollView } from 'react-native';
 import { router } from 'expo-router';
 import { Svg, Path, Circle } from 'react-native-svg';
-
-const DEGREES = [
-  { id: 1, name: 'Engineering',      emoji: '⚙️',  color: '#3B82F6', light: '#EFF6FF', teams: 8 },
-  { id: 2, name: 'Mathematics',      emoji: '📐',  color: '#8B5CF6', light: '#F5F3FF', teams: 8 },
-  { id: 3, name: 'Computer Science', emoji: '💻',  color: '#10B981', light: '#ECFDF5', teams: 8 },
-  { id: 4, name: 'Business',         emoji: '📈',  color: '#F59E0B', light: '#FFFBEB', teams: 8 },
-  { id: 5, name: 'Accounting',       emoji: '🧾',  color: '#EF4444', light: '#FEF2F2', teams: 8 },
-  { id: 6, name: 'Human Sciences',   emoji: '🧠',  color: '#EC4899', light: '#FDF2F8', teams: 8 },
-  { id: 7, name: 'Creatives',        emoji: '🎨',  color: '#F97316', light: '#FFF7ED', teams: 8 },
-  { id: 8, name: 'Law',              emoji: '⚖️',  color: '#6366F1', light: '#EEF2FF', teams: 8 },
-];
+import { useEffect, useState } from 'react';
+import { collection, onSnapshot } from 'firebase/firestore';
+import { db } from '../../../FirebaseConfig';
+import { DEGREES } from '../../../lib/degrees';
 
 const TrophyIcon = ({ color = '#E23F44', size = 18 }) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -28,6 +21,24 @@ const ChevronIcon = ({ color = '#9CA3AF' }) => (
 );
 
 export default function TeamsIndex() {
+  const [countsByLeague, setCountsByLeague] = useState(() =>
+    Object.fromEntries(DEGREES.map((d) => [d.id, 0])),
+  );
+
+  useEffect(() => {
+    const unsub = onSnapshot(collection(db, 'Teams'), (snapshot) => {
+      const next = Object.fromEntries(DEGREES.map((d) => [d.id, 0]));
+      snapshot.docs.forEach((docSnap) => {
+        const lid = docSnap.data().leagueId;
+        if (lid != null && next[lid] !== undefined) {
+          next[lid] += 1;
+        }
+      });
+      setCountsByLeague(next);
+    });
+    return () => unsub();
+  }, []);
+
   return (
     <ScrollView
       style={styles.container}
@@ -72,7 +83,9 @@ export default function TeamsIndex() {
 
             <View style={styles.cardBody}>
               <Text style={styles.degreeLabel}>{degree.name}</Text>
-              <Text style={styles.degreeSubtext}>{degree.teams} teams · View table</Text>
+              <Text style={styles.degreeSubtext}>
+                {countsByLeague[degree.id] ?? 0} teams · View table
+              </Text>
             </View>
 
             <View style={styles.cardRight}>
