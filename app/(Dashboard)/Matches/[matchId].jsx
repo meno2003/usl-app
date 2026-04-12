@@ -315,7 +315,7 @@ export default function MatchDetailScreen() {
         </View>
       )}
 
-      <MatchTeamStatsStatsBlock match={match} homeName={homeName} awayName={awayName} />
+      <MatchTeamStatsBlock match={match} homeName={homeName} awayName={awayName} />
 
       {/* Formation (pitch) — middle */}
       <Text style={styles.sectionTitle}>Formation preview</Text>

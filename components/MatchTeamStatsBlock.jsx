@@ -18,7 +18,6 @@ export default function MatchTeamStatsBlock({ match, homeName, awayName, style }
 
   return (
     <View style={style}>
-      <Text style={styles.sectionTitle}>Team stats</Text>
       <View style={styles.teamStatsCard}>
         <View style={styles.teamStatsBanner}>
           <Text style={styles.teamStatsBannerSide} numberOfLines={1}>
@@ -60,16 +59,9 @@ export default function MatchTeamStatsBlock({ match, homeName, awayName, style }
 }
 
 const styles = StyleSheet.create({
-  sectionTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#374151',
-    paddingHorizontal: 16,
-    marginBottom: 8,
-    marginTop: 4,
-  },
   teamStatsCard: {
     marginHorizontal: 12,
+    marginTop: 4,
     backgroundColor: '#fff',
     borderRadius: 12,
     borderWidth: 1,
