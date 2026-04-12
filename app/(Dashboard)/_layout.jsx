@@ -52,6 +52,7 @@ const ProfileIcon = ({ color, size = 24 }) => (
   </Svg>
 )
 
+/** On each auth change, keeps `Teams` / `Players` in sync with participant signup data from `Users`. */
 function ParticipantLeagueSync() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
@@ -83,6 +84,7 @@ export default function RootLayout() {
   const [isAdmin, setIsAdmin] = useState(false)
   const [checkingRole, setCheckingRole] = useState(true)
 
+  // `Users.IsAdmin` toggles the Admin tab and swaps Profile vs Admin-only navigation.
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (!user) {

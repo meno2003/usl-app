@@ -3,6 +3,10 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, Text
 import { auth, db } from '../../FirebaseConfig'
 import { doc, getDoc, setDoc } from 'firebase/firestore'
 
+/**
+ * Participant profile editor (viewer accounts see a slimmer form). Loads `Users/{uid}` for account
+ * fields and `Players/{uid}` when the Firebase uid doubles as the player document id.
+ */
 export default function ProfileScreen() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)

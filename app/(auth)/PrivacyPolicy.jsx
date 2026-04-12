@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LEGAL_DOCS_VERSION } from '../../lib/legalDocsVersion';
 
+/** Static policy text; `LEGAL_DOCS_VERSION` must bump when copy changes (consent records store it). */
 export default function PrivacyPolicy() {
   const router = useRouter();
   const insets = useSafeAreaInsets();

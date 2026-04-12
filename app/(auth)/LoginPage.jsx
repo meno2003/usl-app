@@ -18,7 +18,10 @@ import { onAuthStateChanged, signInWithEmailAndPassword } from 'firebase/auth';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { auth } from '../../FirebaseConfig';
 
-/** Matches SignupParticipant.jsx — white screen, same typography & inputs. */
+/**
+ * Email/password gate: timed splash then form fade-in (same look as participant signup),
+ * and `router.replace('/Home')` when Firebase session is active.
+ */
 const SPLASH_MS = 3000;
 const FADE_MS = 550;
 

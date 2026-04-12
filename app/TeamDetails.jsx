@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View, TextInput, Image, Stack } from 'react-native'
 import Logo from '../assets/Temp-logo.png'
 
+/** Early layout placeholder — live team screens live under `app/(Dashboard)/Teams/[teamID].jsx`. */
 const Home =() => {
     return (
         <View style={styles.container}>

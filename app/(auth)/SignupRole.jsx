@@ -1,6 +1,7 @@
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Link, useRouter } from 'expo-router';
 
+/** Fork in the signup flow — participant vs viewer before the heavy forms. */
 export default function SignupRole() {
   const router = useRouter();
 

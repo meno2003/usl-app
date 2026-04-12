@@ -11,6 +11,10 @@ import { matchDateToMs } from '../../../lib/matches'
 import { isFinishedMatchStatus, isMatchFeatured } from '../../../lib/matchStatus'
 import { FORMATION_VISUAL_SIX, pickSixForFormation, POS_ORDER } from '../../../lib/formationPlayers'
 
+/**
+ * Team detail: roster, formation (saved coords or default six-a-side layout), results list,
+ * and tabbed stats. Merges home/away match queries then de-duplicates by id.
+ */
 const TeamDetails = () => {
   const { teamID } = useLocalSearchParams();
   const router = useRouter();
@@ -76,6 +80,7 @@ const TeamDetails = () => {
     };
   }, [teamID]);
 
+  // Same match can appear in both listeners if data is mid-flight; Map collapses duplicates.
   const mergedMatches = useMemo(() => {
     const byId = new Map();
     [...homeMatches, ...awayMatches].forEach((m) => byId.set(m.id, m));
@@ -153,6 +158,7 @@ const TeamDetails = () => {
     let goalsFor = 0;
     let goalsAgainst = 0;
     let totalFouls = 0;
+    // Aggregates real goals/fouls from match docs; possession/passAcc below are display-only estimates.
     mergedMatches.forEach((m) => {
       if (!isFinishedMatchStatus(m.status)) return;
       const isHome = m.homeTeamId === String(teamID);
@@ -170,6 +176,7 @@ const TeamDetails = () => {
       }
     });
     const n = mergedMatches.filter((m) => isFinishedMatchStatus(m.status)).length;
+    // Not stored in Firestore — rough visuals derived from goal share so the tab isn’t empty.
     const possession = n > 0 ? Math.min(95, 45 + Math.round((goalsFor / (goalsFor + goalsAgainst + 1)) * 40)) : 0;
     const passAcc = n > 0 ? Math.min(95, 70 + Math.round((goalsFor / (n * 2 + 1)) * 15)) : 0;
     return { goalsFor, goalsAgainst, totalFouls, finishedCount: n, possession, passAcc };

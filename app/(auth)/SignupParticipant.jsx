@@ -31,11 +31,13 @@ const DEGREES = [
   { id: 8, name: 'Law' },
 ];
 
+/** Eight slots per faculty; document id for the team becomes `l{degreeId}-t{teamNumber}`. */
 const TEAM_OPTIONS = Array.from({ length: 8 }, (_, index) => ({
   teamNumber: index + 1,
   label: `Team ${index + 1}`,
 }));
 
+/** Participant signup: writes `Users`, then `ensureParticipantLeagueRecords` seeds `Teams` + `Players`. */
 export default function SignupParticipant() {
   const router = useRouter();
   const [fullName, setFullName] = useState('');

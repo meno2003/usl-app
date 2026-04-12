@@ -18,6 +18,7 @@ import { auth, db } from '../../FirebaseConfig';
 import { LegalConsentCheckbox } from '../../components/LegalConsentCheckbox';
 import { LEGAL_DOCS_VERSION } from '../../lib/legalDocsVersion';
 
+/** Spectator account: `Users` only (no `Players` / team binding). */
 export default function SignupViewer() {
   const router = useRouter();
   const [username, setUsername] = useState('');

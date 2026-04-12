@@ -12,6 +12,7 @@ export default function MatchTeamStatsBlock({ match, homeName, awayName, style }
   const finishedLike =
     rawSt === 'finished' || rawSt === 'featured' || isFeaturedStatus(rawSt);
   const onHome = isMatchFeatured(match);
+  // Show for finished/featured matches, or when admin has pre-filled stats while still upcoming.
   if (!finishedLike && !onHome && !matchHasTeamStatsContent(match)) return null;
 
   const teamStatRows = buildMatchStatComparisonRows(match);

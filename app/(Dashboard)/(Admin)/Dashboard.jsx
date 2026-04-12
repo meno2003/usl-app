@@ -36,6 +36,13 @@ import {
   normalizePositionToBucket,
 } from '../../../lib/playerPositions'
 
+/**
+ * Admin surface for the league operator: CRUD on Firestore `Players`, `Teams`, and `Matches`,
+ * optional in-app participant registration, and profile photo uploads. Helpers below this block
+ * understand canonical team ids (`l{1-8}-t{1-8}`), convert goal metadata to/from text fields,
+ * and adjust cached W/D/L standing deltas when match results are written or revised.
+ */
+
 const TEAM_SLOTS = [
   { key: 'Player1', label: 'GK' },
   { key: 'Player2', label: 'LCB' },
@@ -48,12 +55,14 @@ const TEAM_SLOTS = [
 /** Same pattern as participant signup: document id `l{degree}-t{slot}`. */
 const SIGNUP_TEAM_SLOTS = [1, 2, 3, 4, 5, 6, 7, 8];
 
+/** Returns `{ leagueId, teamNumber }` when `teamId` matches signup format `l3-t2`; otherwise null. */
 function parseCanonicalTeamId(teamId) {
   const m = String(teamId || '').match(/^l([1-8])-t([1-8])$/);
   if (!m) return null;
   return { leagueId: Number(m[1]), teamNumber: Number(m[2]) };
 }
 
+/** Serialises structured goal rows (from `parseGoalLines`) into the multiline textarea format used in forms. */
 function goalScorersArrayToText(arr, side) {
   if (!Array.isArray(arr)) return '';
   return arr
@@ -67,6 +76,7 @@ function goalScorersArrayToText(arr, side) {
     .join('\n');
 }
 
+/** One finished game’s contribution toward standings: played count, W/L/D, and goal difference for a single side. */
 function sideStatsFromResult(isHome, hs, as) {
   const h = Number(hs);
   const a = Number(as);
@@ -89,6 +99,7 @@ function sideStatsFromResult(isHome, hs, as) {
   return { played: 1, wins, losses, draws, goalDiff };
 }
 
+/** Adds or subtracts (`sign` ±1) a team’s incremental stats into the in-memory standings map. */
 function addStatsToNet(net, teamId, stats, sign) {
   if (!teamId || !stats) return;
   const id = String(teamId);
@@ -101,6 +112,7 @@ function addStatsToNet(net, teamId, stats, sign) {
   net.set(id, cur);
 }
 
+/** Applies both clubs’ deltas for one result line (home and away perspectives). */
 function accumulateFinishedMatchNet(net, homeTeamId, awayTeamId, homeScore, awayScore, sign) {
   const sh = sideStatsFromResult(true, homeScore, awayScore);
   const sa = sideStatsFromResult(false, homeScore, awayScore);
@@ -114,6 +126,7 @@ const MANAGE_MATCHES_MODAL_HEIGHT = Math.round(
   Math.min(Dimensions.get('window').height * 0.88, 720),
 );
 
+/** True when the match should affect standings: final-ish status and numeric scores present. */
 function matchWasFinishedWithScores(m) {
   const st = m?.status || '';
   const finishedLike = st === 'finished' || st === 'featured' || st === 'live';
@@ -123,6 +136,7 @@ function matchWasFinishedWithScores(m) {
   return Number.isFinite(hs) && Number.isFinite(as);
 }
 
+/** Root component: tab-less scroll UI plus many modals (each gated so only one blocks interaction at a time). */
 const AdminDashboard = () => {
   const router = useRouter();
   const [isAdmin, setIsAdmin] = useState(false);

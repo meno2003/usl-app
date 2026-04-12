@@ -2,6 +2,7 @@ import { Stack } from 'expo-router'
 import { StyleSheet, View } from 'react-native'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 
+/** Global stack: auth group first (`(auth)/Start`), then gated dashboard routes under `(Dashboard)`. */
 export default function RootLayout() {
   return (
     <SafeAreaProvider>

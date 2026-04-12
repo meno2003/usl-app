@@ -1,18 +1,10 @@
+import './loadDotenv.mjs';
 import { initializeApp } from 'firebase/app';
 import { collection, getDocs, writeBatch } from 'firebase/firestore';
 import { getFirestore } from 'firebase/firestore';
+import { getFirebaseWebSdkConfig } from '../lib/firebaseEnv.js';
 
-// Same Firebase project as app configuration. d1ea7 = digit 1, not letter l.
-const PROJECT_REF = 'university-super-league-d1ea7';
-const firebaseConfig = {
-  apiKey: 'AIzaSyAD2NU9wPbTX2fAFCVrjmkRgLrD5MOMsZY',
-  authDomain: `${PROJECT_REF}.firebaseapp.com`,
-  projectId: PROJECT_REF,
-  storageBucket: `${PROJECT_REF}.firebasestorage.app`,
-  messagingSenderId: '942965626311',
-  appId: '1:942965626311:web:224826c0d6e81e0f66f5e2',
-  measurementId: 'G-JXJ2WH1VH4',
-};
+const firebaseConfig = getFirebaseWebSdkConfig();
 
 // Add or remove collection names here depending on what you want wiped.
 const COLLECTIONS_TO_CLEAR = ['Users', 'Players', 'Teams', 'Matches'];

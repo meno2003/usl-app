@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LEGAL_DOCS_VERSION } from '../../lib/legalDocsVersion';
 
+/** Static terms; version tied to signup consent (`LEGAL_DOCS_VERSION`). */
 export default function TermsOfService() {
   const router = useRouter();
   const insets = useSafeAreaInsets();

@@ -7,6 +7,7 @@ import { db } from '../../FirebaseConfig'
 import { collection, doc, onSnapshot } from "firebase/firestore";
 import { displayCareerRating, matchesWithRatingsCount } from '../../lib/matchPlayerRatings';
 
+/** Public player card: live `Players` doc, plus a league-wide snapshot to flag “highest average” in the UI. */
 const PlayerDetails = () => {
   const { playerID } = useLocalSearchParams();
   const router = useRouter();
@@ -44,6 +45,7 @@ const PlayerDetails = () => {
     return () => unsub();
   }, [playerID]);
 
+  // Recompute when any player’s rating changes so the “top of league” crown stays accurate.
   useEffect(() => {
     if (!playerID) return undefined;
     const unsub = onSnapshot(collection(db, 'Players'), (snap) => {

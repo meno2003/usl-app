@@ -18,6 +18,7 @@ const DEGREE_LABELS = {
 
 const getDegreeLabel = (n) => DEGREE_LABELS[n] || `Degree ${n}`;
 
+/** Per-league standings table: sorts `Teams` by points, GD, goals from Firestore aggregates. */
 export default function LeagueTableScreen() {
   const { degree } = useLocalSearchParams();
   const degreeNum = parseInt(degree, 10) || 1;

@@ -6,6 +6,7 @@ import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../../../FirebaseConfig';
 import { DEGREES } from '../../../lib/degrees';
 
+/** League hub: one row per faculty degree; counts teams in real time from `Teams.leagueId`. */
 const TrophyIcon = ({ color = '#E23F44', size = 18 }) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
     <Path d="M8 21h8M12 17v4M8 3h8v8a4 4 0 01-8 0V3z" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>

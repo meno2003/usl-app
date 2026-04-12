@@ -7,6 +7,7 @@ import { displayCareerRating } from '../../lib/matchPlayerRatings'
 import { useEffect, useState } from 'react'
 import { Link } from "expo-router"
 
+/** Global player list sorted by career rating, with optional Top 10 / “rising stars” filters. */
 const PlayerLeaderboard = () => {
   const [players, setPlayers] = useState([]);
   const [teamsById, setTeamsById] = useState({});

@@ -13,6 +13,7 @@ import { auth, db } from '../FirebaseConfig';
 import { submitMatchPlayerRating } from '../lib/matchPlayerRatings';
 import { formatPlayerListName } from '../lib/playerDisplayName';
 
+/** Modal opened from match pitch dots: submits a 1–10 player rating stored under `Players.matchRatings`. */
 export default function MatchPlayerRatingModal({
   visible,
   onClose,

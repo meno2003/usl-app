@@ -25,6 +25,10 @@ import MatchPlayerRatingModal from '../../components/MatchPlayerRatingModal'
 import MatchTeamStatsBlock from '../../components/MatchTeamStatsBlock'
 import Logo from '../../assets/Temp-logo.png'
 
+/**
+ * Home tab: pulls all matches/teams/players for the featured hero (YouTube, formation, ratings)
+ * and three tabs — Featured (promoted match), Upcoming, Finished — each sorted by kickoff.
+ */
 const TAB_LABEL = { live: 'Featured', upcoming: 'Coming', finished: 'Finished' };
 
 /** Used only when no featured match sets `youtubeUrl` in Firestore. */
@@ -117,6 +121,7 @@ const Home = () => {
     return () => { teamsUnsubscribe(); playersUnsubscribe(); };
   }, []);
 
+  // Tab chips: featured flag vs normalized status from `normalizeMatchForHome`.
   const filteredMatches = useMemo(() => {
     const filtered = displayMatches.filter((match) => {
       if (activeTab === 'live') return match.featured;

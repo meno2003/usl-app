@@ -1,6 +1,7 @@
 import { StyleSheet, ScrollView, Spacer, Text, View, TextInput, Image, Button, TouchableOpacity, TouchableHighlight, Pressable, Animated, useAnimatedValue, FlatList } from 'react-native'
 import { useRef, useState,  } from 'react';
 
+/** Scratch UI for animated team cards — kept for experimentation, not linked from production tabs. */
 
 
 

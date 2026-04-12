@@ -21,6 +21,10 @@ import { formatPlayerListName, playerInitialsFromRow } from '../../../lib/player
 import { pickSixForFormation } from '../../../lib/formationPlayers';
 import { isFeaturedStatus, isMatchFeatured } from '../../../lib/matchStatus';
 
+/**
+ * Single-match view: loads the `Matches` doc plus both clubs and their `Players` for squads,
+ * formation dots (tap to rate), goalscorers, and optional notes.
+ */
 function teamRecord(t) {
   if (!t) return { w: 0, d: 0, l: 0, played: 0, pts: 0 };
   const w = Number(t.wins ?? t.won ?? 0);
@@ -88,6 +92,7 @@ export default function MatchDetailScreen() {
 
   useEffect(() => {
     if (!match?.homeTeamId || !match?.awayTeamId) return undefined;
+    // One query: Firestore `in` supports up to 10 ids — fine for two teams’ rosters.
     const q = query(
       collection(db, 'Players'),
       where('teamId', 'in', [String(match.homeTeamId), String(match.awayTeamId)]),

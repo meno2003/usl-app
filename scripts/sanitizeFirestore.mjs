@@ -1,16 +1,9 @@
+import './loadDotenv.mjs';
 import { initializeApp } from 'firebase/app';
 import { collection, doc, getDocs, getFirestore, writeBatch } from 'firebase/firestore';
+import { getFirebaseWebSdkConfig } from '../lib/firebaseEnv.js';
 
-const PROJECT_REF = 'university-super-league-d1ea7';
-const firebaseConfig = {
-  apiKey: 'AIzaSyAD2NU9wPbTX2fAFCVrjmkRgLrD5MOMsZY',
-  authDomain: `${PROJECT_REF}.firebaseapp.com`,
-  projectId: PROJECT_REF,
-  storageBucket: `${PROJECT_REF}.firebasestorage.app`,
-  messagingSenderId: '942965626311',
-  appId: '1:942965626311:web:224826c0d6e81e0f66f5e2',
-  measurementId: 'G-JXJ2WH1VH4',
-};
+const firebaseConfig = getFirebaseWebSdkConfig();
 
 const BATCH_LIMIT = 400;
 
