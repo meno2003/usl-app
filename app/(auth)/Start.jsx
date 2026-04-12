@@ -1,48 +1,102 @@
-import { StyleSheet, Text, View, Image } from 'react-native';
-import Logo from '../../assets/photo.jpg'
-import { Link } from 'expo-router'
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Link, useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
+/**
+ * First screen after app open — same visual language as Create Account (SignupRole).
+ */
 export default function Start() {
+  const router = useRouter();
+
   return (
-    <View style={styles.container}>
-        <View style={styles.content}>
-        <Image style={styles.Logo} source={Logo} />
-              <View style={styles.card}>
-      <Link style={styles.text} href="/LoginPage">Log In </Link>
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      <View style={styles.container}>
+        <Image style={styles.logo} source={require('../../assets/photo.jpg')} resizeMode="cover" />
+
+        <Text style={styles.title}>University Super League</Text>
+        <Text style={styles.subtitle}>T first university-wide football league</Text>
+
+        <Pressable
+          style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}
+          onPress={() => router.push('/LoginPage')}
+        >
+          <Text style={styles.buttonText}>Log in</Text>
+        </Pressable>
+
+        <Pressable
+          style={({ pressed }) => [styles.button, styles.buttonSecondary, pressed && styles.buttonPressed]}
+          onPress={() => router.push('/SignupRole')}
+        >
+          <Text style={[styles.buttonText, styles.buttonTextSecondary]}>Create account</Text>
+        </Pressable>
+
+        <Text style={styles.footer}>USL™ · All rights reserved</Text>
       </View>
-      <View style={styles.card}>
-      <Link style={styles.text} href="/SignupRole">Create Account</Link>
-      </View>
-      </View>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safe: {
+    flex: 1,
+    backgroundColor: '#fff',
+  },
   container: {
-    flex: 1, // Ensure full screen height
+    flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#fff', // White background
+    paddingHorizontal: 20,
+    paddingBottom: 24,
   },
-  text: {
-    fontSize: 20,
-    color: 'white', // Visible text
+  logo: {
+    width: 180,
+    height: 180,
+    borderRadius: 90,
+    marginBottom: 20,
   },
-  Logo: {
-    width: 250,
-    height: 250,
-    marginBottom: 50,
+  title: {
+    fontSize: 28,
+    fontWeight: '700',
+    color: '#1F2937',
+    marginBottom: 6,
+    textAlign: 'center',
   },
-  content: {
-    alignItems: 'center',
-    gap: 100,
+  subtitle: {
+    fontSize: 14,
+    color: '#6B7280',
+    marginBottom: 28,
+    textAlign: 'center',
   },
-  card: {
+  button: {
+    width: '100%',
+    maxWidth: 320,
     backgroundColor: '#E23F44',
-    padding: 12,
-    borderRadius: 5,
-    boxShadow:'4px 4px rgba(0,0,0,0.1)',
-    borderRadius: 15,
-  }
+    borderRadius: 12,
+    height: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  buttonSecondary: {
+    backgroundColor: '#fff',
+    borderWidth: 1.5,
+    borderColor: '#E23F44',
+  },
+  buttonPressed: {
+    opacity: 0.88,
+  },
+  buttonText: {
+    color: '#fff',
+    fontWeight: '700',
+    fontSize: 15,
+  },
+  buttonTextSecondary: {
+    color: '#E23F44',
+  },
+  footer: {
+    marginTop: 28,
+    fontSize: 12,
+    color: '#9CA3AF',
+    fontWeight: '600',
+  },
 });

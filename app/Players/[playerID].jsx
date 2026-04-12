@@ -1,10 +1,11 @@
-import { StyleSheet, Text, View, ScrollView, Pressable, Modal, Alert } from 'react-native'
+import { StyleSheet, Text, View, ScrollView, Pressable } from 'react-native'
 import { PlayerAvatar } from '../../lib/PlayerAvatar'
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { db, auth } from '../../FirebaseConfig'
-import { doc, getDoc, updateDoc } from "firebase/firestore";
+import { db } from '../../FirebaseConfig'
+import { collection, doc, onSnapshot } from "firebase/firestore";
+import { displayCareerRating, matchesWithRatingsCount } from '../../lib/matchPlayerRatings';
 
 const PlayerDetails = () => {
   const { playerID } = useLocalSearchParams();
@@ -12,119 +13,47 @@ const PlayerDetails = () => {
   const insets = useSafeAreaInsets();
   const [player, setPlayer] = useState(null);
   const [activeSection, setActiveSection] = useState('stats');
-  const [showRatingModal, setShowRatingModal] = useState(false);
-  const [selectedRating, setSelectedRating] = useState(0);
-  const [userPreviousRating, setUserPreviousRating] = useState(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const currentUser = auth.currentUser;
+  const [isHighestAverage, setIsHighestAverage] = useState(false);
 
   useEffect(() => {
-    const getPlayer = async () => {
-      try {
-        const playerRef = doc(db, 'Players', playerID);
-        const snapshot = await getDoc(playerRef);
-        
-        if (snapshot.exists()) {
-          const data = snapshot.data();
-          setPlayer({
-            id: snapshot.id,
-            name: data.Name,
-            surname: data.Surname,
-            rating: data.Rating || 0,
-            country: data.Country,
-            degree: data.Degree,
-            position: data.Position || 'Forward',
-            goals: data.Goals || 0,
-            assists: data.Assists || 0,
-            matches: data.Matches || 0,
-            yellowCards: data.YellowCards || 0,
-            redCards: data.RedCards || 0,
-            totalRatingPoints: data.totalRatingPoints || 0,
-            ratingCount: data.ratingCount || 0,
-            userRatings: data.userRatings || {},
-            photoURL: data.photoURL || null,
-          });
-          
-          // Check if current user has already rated
-          if (currentUser && data.userRatings && data.userRatings[currentUser.uid]) {
-            setUserPreviousRating(data.userRatings[currentUser.uid]);
-          }
-        }
-      } catch (error) {
-        console.error('Error fetching player:', error);
+    if (!playerID) return undefined;
+    const playerRef = doc(db, 'Players', String(playerID));
+    const unsub = onSnapshot(playerRef, (snapshot) => {
+      if (!snapshot.exists()) {
+        setPlayer(null);
+        return;
       }
-    };
-    
-    getPlayer();
-  }, [playerID, currentUser]);
-
-  const submitRating = async () => {
-    if (!currentUser) {
-      Alert.alert('Login Required', 'Please login to rate players');
-      return;
-    }
-
-    if (selectedRating === 0) {
-      Alert.alert('Select Rating', 'Please select a rating from 1 to 10');
-      return;
-    }
-
-    setIsSubmitting(true);
-
-    try {
-      const playerRef = doc(db, 'Players', playerID);
-      const playerDoc = await getDoc(playerRef);
-      const playerData = playerDoc.data();
-      
-      let newTotalPoints = playerData.totalRatingPoints || 0;
-      let newRatingCount = playerData.ratingCount || 0;
-      const userRatings = playerData.userRatings || {};
-      
-      // Check if user has already rated
-      if (userRatings[currentUser.uid]) {
-        // Update existing rating
-        const oldRating = userRatings[currentUser.uid];
-        newTotalPoints = newTotalPoints - oldRating + selectedRating;
-      } else {
-        // New rating
-        newTotalPoints = newTotalPoints + selectedRating;
-        newRatingCount = newRatingCount + 1;
-      }
-      
-      // Update user's rating
-      userRatings[currentUser.uid] = selectedRating;
-      
-      // Calculate new average
-      const newAverage = newRatingCount > 0 ? Math.round((newTotalPoints / newRatingCount) * 10) / 10 : 0;
-      
-      // Update Firebase
-      await updateDoc(playerRef, {
-        totalRatingPoints: newTotalPoints,
-        ratingCount: newRatingCount,
-        Rating: newAverage,
-        userRatings: userRatings
+      const data = snapshot.data();
+      setPlayer({
+        id: snapshot.id,
+        name: data.Name,
+        surname: data.Surname,
+        rating: displayCareerRating(data),
+        country: data.Country,
+        degree: data.Degree,
+        position: data.Position || 'Forward',
+        goals: data.Goals || 0,
+        assists: data.Assists || 0,
+        matches: data.Matches || 0,
+        yellowCards: data.YellowCards || 0,
+        redCards: data.RedCards || 0,
+        matchesRatedCount: matchesWithRatingsCount(data.matchRatings),
+        photoURL: data.photoURL || null,
       });
+    });
+    return () => unsub();
+  }, [playerID]);
 
-      // Update local state
-      setPlayer(prev => ({
-        ...prev,
-        rating: newAverage,
-        totalRatingPoints: newTotalPoints,
-        ratingCount: newRatingCount,
-        userRatings: userRatings
-      }));
-      
-      setUserPreviousRating(selectedRating);
-      setShowRatingModal(false);
-      Alert.alert('Success', userRatings[currentUser.uid] ? 'Your rating has been updated!' : 'Your rating has been submitted!');
-      
-    } catch (error) {
-      console.error('Error submitting rating:', error);
-      Alert.alert('Error', 'Failed to submit rating. Please try again.');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
+  useEffect(() => {
+    if (!playerID) return undefined;
+    const unsub = onSnapshot(collection(db, 'Players'), (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, r: displayCareerRating(d.data()) }));
+      const max = list.reduce((m, x) => Math.max(m, x.r), 0);
+      const mine = list.find((x) => x.id === String(playerID));
+      setIsHighestAverage(!!mine && max > 0 && mine.r >= max);
+    });
+    return () => unsub();
+  }, [playerID]);
 
   if (!player) {
     return (
@@ -135,7 +64,7 @@ const PlayerDetails = () => {
   }
 
   return (
-    <ScrollView style={styles.container} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: insets.top }}>
+    <ScrollView style={styles.container} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: insets.top + 10 }}>
       {/* Player Header Card */}
       <View style={styles.headerCard}>
         <View style={styles.headerBackground}>
@@ -159,26 +88,23 @@ const PlayerDetails = () => {
           <Text style={styles.playerName}>{player.name} {player.surname}</Text>
           <Text style={styles.playerPosition}>{player.position}</Text>
           
-          {/* Rating Badge with Rate Button */}
           <View style={styles.ratingContainer}>
             <View style={styles.ratingBadge}>
-              <Text style={styles.ratingNumber}>{player.rating}</Text>
-              <Text style={styles.ratingLabel}>Rating</Text>
-            </View>
-            <Text style={styles.ratingCount}>
-              {player.ratingCount > 0 ? `Based on ${player.ratingCount} ratings` : 'No ratings yet'}
-            </Text>
-            <Pressable 
-              style={styles.rateButton}
-              onPress={() => {
-                setSelectedRating(userPreviousRating || 0);
-                setShowRatingModal(true);
-              }}
-            >
-              <Text style={styles.rateButtonText}>
-                {userPreviousRating ? `Update Rating (${userPreviousRating}/10)` : 'Rate Player'}
+              <Text style={styles.ratingNumber}>
+                {player.matchesRatedCount > 0 ? player.rating.toFixed(1) : '—'}
               </Text>
-            </Pressable>
+              <Text style={styles.ratingLabel}>Career avg</Text>
+            </View>
+            {isHighestAverage && player.matchesRatedCount > 0 && (
+              <View style={styles.leaderPill}>
+                <Text style={styles.leaderPillText}>Highest avg overall</Text>
+              </View>
+            )}
+            <Text style={styles.ratingCount}>
+              {player.matchesRatedCount > 0
+                ? `Average across ${player.matchesRatedCount} match${player.matchesRatedCount === 1 ? '' : 'es'} with ratings`
+                : 'Ratings are given per match from the match screen after each game'}
+            </Text>
           </View>
         </View>
       </View>
@@ -263,8 +189,10 @@ const PlayerDetails = () => {
               <View style={styles.statIconContainer}>
                 <Text style={styles.statIcon}>⭐</Text>
               </View>
-              <Text style={styles.statCardNumber}>{player.rating}</Text>
-              <Text style={styles.statCardLabel}>Community Rating</Text>
+              <Text style={styles.statCardNumber}>
+                {player.matchesRatedCount > 0 ? player.rating.toFixed(1) : '—'}
+              </Text>
+              <Text style={styles.statCardLabel}>Career average</Text>
             </View>
           </View>
 
@@ -323,9 +251,11 @@ const PlayerDetails = () => {
             <View style={styles.infoDivider} />
             
             <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>Community Rating</Text>
+              <Text style={styles.infoLabel}>Career average</Text>
               <View style={styles.ratingValueBadge}>
-                <Text style={styles.ratingValueText}>{player.rating}/10</Text>
+                <Text style={styles.ratingValueText}>
+                  {player.matchesRatedCount > 0 ? `${player.rating.toFixed(1)}/10` : '—'}
+                </Text>
               </View>
             </View>
           </View>
@@ -357,9 +287,11 @@ const PlayerDetails = () => {
           <View style={styles.performanceCard}>
             <Text style={styles.performanceTitle}>Match Impact</Text>
             <View style={styles.impactBar}>
-              <View style={[styles.impactFill, { width: `${Math.min(player.rating * 10, 100)}%` }]} />
+              <View style={[styles.impactFill, { width: `${Math.min((player.matchesRatedCount > 0 ? player.rating : 0) * 10, 100)}%` }]} />
             </View>
-            <Text style={styles.impactText}>{player.rating}/10 Impact Rating</Text>
+            <Text style={styles.impactText}>
+              {player.matchesRatedCount > 0 ? `${player.rating.toFixed(1)}/10` : '—/10'} career impact
+            </Text>
           </View>
 
           <View style={styles.recentFormCard}>
@@ -376,65 +308,6 @@ const PlayerDetails = () => {
         </View>
       )}
 
-      {/* Rating Modal */}
-      <Modal
-        visible={showRatingModal}
-        transparent={true}
-        animationType="slide"
-        onRequestClose={() => setShowRatingModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Rate {player.name} {player.surname}</Text>
-            <Text style={styles.modalSubtitle}>Select a rating from 1 to 10</Text>
-            
-            <View style={styles.ratingGrid}>
-              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => (
-                <Pressable
-                  key={num}
-                  style={[
-                    styles.ratingOption,
-                    selectedRating === num && styles.selectedRating,
-                  ]}
-                  onPress={() => setSelectedRating(num)}
-                >
-                  <Text style={[
-                    styles.ratingOptionText,
-                    selectedRating === num && styles.selectedRatingText
-                  ]}>
-                    {num}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
-            {selectedRating > 0 && (
-              <Text style={styles.selectedRatingDisplay}>
-                Your Rating: {selectedRating}/10
-              </Text>
-            )}
-
-            <View style={styles.modalButtons}>
-              <Pressable 
-                style={styles.cancelButton}
-                onPress={() => setShowRatingModal(false)}
-              >
-                <Text style={styles.cancelButtonText}>Cancel</Text>
-              </Pressable>
-              
-              <Pressable 
-                style={[styles.submitButton, isSubmitting && styles.disabledButton]}
-                onPress={submitRating}
-                disabled={isSubmitting}
-              >
-                <Text style={styles.submitButtonText}>
-                  {isSubmitting ? 'Submitting...' : 'Submit Rating'}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
     </ScrollView>
   )
 }
@@ -542,18 +415,20 @@ const styles = StyleSheet.create({
     color: '#7F8C8D',
     marginTop: 5,
     marginBottom: 10,
+    textAlign: 'center',
+    paddingHorizontal: 8,
   },
-  rateButton: {
-    backgroundColor: '#FF6B6B',
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 20,
-    marginTop: 5,
+  leaderPill: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 12,
+    marginTop: 6,
   },
-  rateButtonText: {
-    color: 'white',
-    fontSize: 14,
-    fontWeight: '600',
+  leaderPillText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#B45309',
   },
   quickStatsBar: {
     flexDirection: 'row',

@@ -17,6 +17,8 @@ import { createUserWithEmailAndPassword } from 'firebase/auth';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db } from '../../FirebaseConfig';
 import { ensureParticipantLeagueRecords } from '../../lib/ensureParticipantLeagueRecords';
+import { LegalConsentCheckbox } from '../../components/LegalConsentCheckbox';
+import { LEGAL_DOCS_VERSION } from '../../lib/legalDocsVersion';
 
 const DEGREES = [
   { id: 1, name: 'Engineering' },
@@ -43,6 +45,7 @@ export default function SignupParticipant() {
   const [password, setPassword] = useState('');
   const [selectedDegree, setSelectedDegree] = useState(null);
   const [selectedTeam, setSelectedTeam] = useState(null);
+  const [acceptedLegal, setAcceptedLegal] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   const selectedDegreeName = useMemo(
@@ -74,6 +77,10 @@ export default function SignupParticipant() {
       Alert.alert('Error', 'Enter a valid WhatsApp number (include country code, e.g. +44…)');
       return;
     }
+    if (!acceptedLegal) {
+      Alert.alert('Error', 'Please agree to the Privacy Policy and Terms of Service to continue.');
+      return;
+    }
 
     setIsLoading(true);
     try {
@@ -95,6 +102,8 @@ export default function SignupParticipant() {
         teamName: teamDisplayName,
         IsAdmin: false,
         createdAt: serverTimestamp(),
+        legalConsentVersion: LEGAL_DOCS_VERSION,
+        legalConsentAt: serverTimestamp(),
       });
 
       await ensureParticipantLeagueRecords({
@@ -123,7 +132,7 @@ export default function SignupParticipant() {
         <Text style={styles.title}>Participant Sign Up</Text>
         <Text style={styles.subtitle}>Use your university email and select your degree/team</Text>
 
-        <Text style={styles.fieldLabel}>Full name</Text>
+        <Text style={styles.fieldLabel}>Name</Text>
         <TextInput
           style={styles.input}
           placeholder="Legal name (used for official player records)"
@@ -204,6 +213,8 @@ export default function SignupParticipant() {
             </Pressable>
           ))}
         </View>
+
+        <LegalConsentCheckbox value={acceptedLegal} onValueChange={setAcceptedLegal} disabled={isLoading} />
 
         <TouchableOpacity
           style={[styles.button, isLoading && styles.buttonDisabled]}

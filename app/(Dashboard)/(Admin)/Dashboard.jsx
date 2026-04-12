@@ -1,14 +1,40 @@
-import { StyleSheet, Text, View, ScrollView, Pressable, Modal, TextInput, Alert, FlatList, ActivityIndicator, Image } from 'react-native'
+import {
+  StyleSheet,
+  Text,
+  View,
+  ScrollView,
+  Pressable,
+  Modal,
+  TextInput,
+  Alert,
+  FlatList,
+  ActivityIndicator,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Switch,
+  Dimensions,
+} from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
 import { useState, useEffect, useMemo } from 'react'
-import { auth, db } from '../../../FirebaseConfig'
-import { collection, addDoc, setDoc, onSnapshot, doc, updateDoc, deleteDoc, getDoc, getDocs, increment, query, where, writeBatch } from 'firebase/firestore'
+import { auth, db, signupHelperAuth } from '../../../FirebaseConfig'
+import { createUserWithEmailAndPassword, signOut as firebaseSignOut } from 'firebase/auth'
+import { collection, addDoc, setDoc, onSnapshot, doc, updateDoc, deleteDoc, getDoc, getDocs, increment, query, where, writeBatch, serverTimestamp } from 'firebase/firestore'
 import { useRouter } from 'expo-router'
 import { DEGREES, degreeName } from '../../../lib/degrees'
 import { formatPlayerListName, playerInitialsFromRow } from '../../../lib/playerDisplayName'
 import { parseGoalLines, matchDateToMs } from '../../../lib/matches'
+import { isFinishedMatchStatus, isMatchFeatured } from '../../../lib/matchStatus'
 import { deleteDegreePlayerMirror, resolveDegreeId, upsertDegreePlayer } from '../../../lib/degreePlayers'
 import { uploadPlayerProfilePhoto } from '../../../lib/playerPhotoUpload'
+import { ensureParticipantLeagueRecords } from '../../../lib/ensureParticipantLeagueRecords'
+import { LegalConsentCheckbox } from '../../../components/LegalConsentCheckbox'
+import { LEGAL_DOCS_VERSION } from '../../../lib/legalDocsVersion'
+import {
+  PLAYER_POSITION_OPTIONS,
+  isValidPlayerPosition,
+  normalizePositionToBucket,
+} from '../../../lib/playerPositions'
 
 const TEAM_SLOTS = [
   { key: 'Player1', label: 'GK' },
@@ -83,9 +109,15 @@ function accumulateFinishedMatchNet(net, homeTeamId, awayTeamId, homeScore, away
   addStatsToNet(net, awayTeamId, sa, sign);
 }
 
+/** Fixed height so inner column + flex list never clip the filter chips when the list is long. */
+const MANAGE_MATCHES_MODAL_HEIGHT = Math.round(
+  Math.min(Dimensions.get('window').height * 0.88, 720),
+);
+
 function matchWasFinishedWithScores(m) {
   const st = m?.status || '';
-  if (st !== 'finished') return false;
+  const finishedLike = st === 'finished' || st === 'featured' || st === 'live';
+  if (!finishedLike) return false;
   const hs = Number(m?.homeScore);
   const as = Number(m?.awayScore);
   return Number.isFinite(hs) && Number.isFinite(as);
@@ -113,11 +145,18 @@ const AdminDashboard = () => {
   const [teams, setTeams] = useState([]);
   const [matches, setMatches] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
+  /** `null` = all degrees (per modal). */
+  const [managePlayersDegreeFilter, setManagePlayersDegreeFilter] = useState(null);
+  const [manageTeamsDegreeFilter, setManageTeamsDegreeFilter] = useState(null);
+  const [manageMatchesDegreeFilter, setManageMatchesDegreeFilter] = useState(null);
+  /** `null` = all statuses (per Manage Matches modal). */
+  const [manageMatchesStatusFilter, setManageMatchesStatusFilter] = useState(null);
   /** Inline team slot picker (nested Modals break on some devices). */
   const [teamPickerOpenSlot, setTeamPickerOpenSlot] = useState(null);
   const [teamPlayerSearch, setTeamPlayerSearch] = useState('');
   const [photoUploadingId, setPhotoUploadingId] = useState(null);
-
+  const [addPlayerSubmitting, setAddPlayerSubmitting] = useState(false);
+  const [addPlayerLegalConsent, setAddPlayerLegalConsent] = useState(false);
 
   
   const [stats, setStats] = useState({
@@ -127,13 +166,17 @@ const AdminDashboard = () => {
     pendingActions: 0
   });
 
-  // Form states for adding player
   const [playerForm, setPlayerForm] = useState({
+    fullName: '',
+    displayName: '',
+    email: '',
+    password: '',
+    whatsapp: '',
+    teamNumber: null,
     Name: '',
     Surname: '',
     Country: '',
     Position: '',
-    /** 1–8, aligned with `DEGREES` / `Teams.leagueId` / `DegreePlayers` */
     degreeId: null,
     Rating: 0,
     Goals: 0,
@@ -197,12 +240,28 @@ const [teamForm, setTeamForm] = useState({
       awaySaves: '0',
       homeFouls: '0',
       awayFouls: '0',
+      homeShots: '0',
+      awayShots: '0',
+      homeShotsOnTarget: '0',
+      awayShotsOnTarget: '0',
+      homePossession: '0',
+      awayPossession: '0',
+      homePasses: '0',
+      awayPasses: '0',
+      homeYellowCards: '0',
+      awayYellowCards: '0',
+      homeRedCards: '0',
+      awayRedCards: '0',
       goalScorersHome: '',
       goalScorersAway: '',
       status: 'finished',
+      featured: false,
       matchDate: date,
       matchTime: time,
       liveMinute: '',
+      notesTitle: '',
+      description: '',
+      youtubeUrl: '',
     };
   });
 
@@ -239,13 +298,40 @@ const [teamForm, setTeamForm] = useState({
   }, [showEditTeamModal, selectedTeam?.id]);
 
   const filteredMatchesList = useMemo(() => {
+    let list = matches;
+    if (manageMatchesDegreeFilter != null) {
+      list = list.filter((m) => Number(m.leagueId) === manageMatchesDegreeFilter);
+    }
+    if (manageMatchesStatusFilter != null) {
+      list = list.filter((m) => {
+        const st = m.status || 'upcoming';
+        if (manageMatchesStatusFilter === 'upcoming') {
+          return st === 'upcoming' && !isMatchFeatured(m);
+        }
+        if (manageMatchesStatusFilter === 'finished') {
+          return isFinishedMatchStatus(st) || isMatchFeatured(m);
+        }
+        return true;
+      });
+    }
     const q = matchListSearch.trim().toLowerCase();
-    if (!q) return matches;
-    return matches.filter((m) => {
+    if (!q) return list;
+    return list.filter((m) => {
       const blob = `${m.homeTeamName || ''} ${m.awayTeamName || ''} ${m.leagueName || ''} ${degreeName(m.leagueId)}`.toLowerCase();
       return blob.includes(q);
     });
-  }, [matches, matchListSearch]);
+  }, [matches, matchListSearch, manageMatchesDegreeFilter, manageMatchesStatusFilter]);
+
+  const filteredTeams = useMemo(() => {
+    return teams.filter((team) => {
+      if (!String(team.Name || '').toLowerCase().includes(searchQuery.toLowerCase())) return false;
+      if (manageTeamsDegreeFilter != null) {
+        const lid = Number(team.leagueId);
+        if (!Number.isFinite(lid) || lid !== manageTeamsDegreeFilter) return false;
+      }
+      return true;
+    });
+  }, [teams, searchQuery, manageTeamsDegreeFilter]);
 
   const resolvePlayerIdFromLegacyValue = (value) => {
     const raw = String(value || '').trim();
@@ -262,18 +348,26 @@ const [teamForm, setTeamForm] = useState({
     return formatPlayerListName(row);
   };
 
-  /** True if player has a team and it is not the team currently being edited (add team → anyone with teamId is muted). */
-  const isPlayerRosteredElsewhere = (p) => {
+  /** Non-null only when `teamId` matches a real `Teams` doc (missing/orphan ids → free agent in UI). */
+  const resolvePlayerTeamId = (p) => {
     const raw = p?.teamId;
-    if (raw == null || String(raw).trim() === '') return false;
-    if (selectedTeam?.id && String(raw) === String(selectedTeam.id)) return false;
+    if (raw == null || String(raw).trim() === '') return null;
+    const ok = teams.some((x) => String(x.id) === String(raw));
+    return ok ? String(raw).trim() : null;
+  };
+
+  /** True if player is rostered on a different team than the one being edited (gray row). */
+  const isPlayerRosteredElsewhere = (p) => {
+    const tid = resolvePlayerTeamId(p);
+    if (!tid) return false;
+    if (selectedTeam?.id && tid === String(selectedTeam.id)) return false;
     return true;
   };
 
   const rosteredTeamNameForPlayer = (p) => {
-    const raw = p?.teamId;
-    if (raw == null || String(raw).trim() === '') return '';
-    const t = teams.find((x) => String(x.id) === String(raw));
+    const tid = resolvePlayerTeamId(p);
+    if (!tid) return '';
+    const t = teams.find((x) => String(x.id) === tid);
     return String(t?.Name || '').trim() || 'Another team';
   };
 
@@ -290,6 +384,15 @@ const [teamForm, setTeamForm] = useState({
       unsubMatches?.();
     };
   }, []);
+
+  const handleAdminLogout = async () => {
+    try {
+      await firebaseSignOut(auth);
+    } catch (e) {
+      console.error('Admin logout:', e);
+    }
+    router.replace('/(auth)/LoginPage');
+  };
 
   const checkAdminStatus = async () => {
     const currentUser = auth.currentUser;
@@ -365,43 +468,116 @@ const [teamForm, setTeamForm] = useState({
   };
 
   const handleAddPlayer = async () => {
-    if (!playerForm.Name || !playerForm.Surname) {
-      Alert.alert('Error', 'Name and Surname are required');
+    const normalizedEmail = playerForm.email.trim().toLowerCase();
+    const trimmedFull = playerForm.fullName.trim();
+    const trimmedDisplay = playerForm.displayName.trim();
+    const trimmedWa = playerForm.whatsapp.trim();
+    const selectedDegree = playerForm.degreeId;
+    const selectedTeam = playerForm.teamNumber;
+
+    if (!trimmedFull || !trimmedDisplay || !trimmedWa || !normalizedEmail || !playerForm.password || !selectedDegree || !selectedTeam) {
+      Alert.alert('Error', 'Please complete all account fields (legal name, display name, email, password, WhatsApp, degree, and team).');
+      return;
+    }
+    if (!normalizedEmail.endsWith('@city.ac.uk')) {
+      Alert.alert('Error', 'Participant email must end with @city.ac.uk');
+      return;
+    }
+    if (playerForm.password.length < 6) {
+      Alert.alert('Error', 'Account password must be at least 6 characters');
+      return;
+    }
+    if (trimmedWa.length < 8) {
+      Alert.alert('Error', 'Enter a valid WhatsApp number (include country code, e.g. +44…)');
+      return;
+    }
+    if (!addPlayerLegalConsent) {
+      Alert.alert(
+        'Error',
+        'Confirm that the participant has agreed to the Privacy Policy and Terms of Service (tick the box).',
+      );
+      return;
+    }
+    if (!isValidPlayerPosition(playerForm.Position)) {
+      Alert.alert(
+        'Error',
+        'Please select a position: Goalkeeper, Defense, Midfield, or Attack.',
+      );
       return;
     }
 
-    const degreeId = playerForm.degreeId != null ? Number(playerForm.degreeId) : null;
+    const degreeId = Number(selectedDegree);
     if (!Number.isFinite(degreeId) || degreeId < 1 || degreeId > 8) {
-      Alert.alert('Error', 'Please select one of the 8 degrees (same leagues as Manage Teams).');
+      Alert.alert('Error', 'Please select a degree.');
       return;
     }
 
-    try {
-      const payload = {
-        Name: playerForm.Name,
-        Surname: playerForm.Surname,
-        Country: playerForm.Country,
-        Position: playerForm.Position,
-        degreeId,
-        Degree: degreeName(degreeId),
-        Rating: Number(playerForm.Rating) || 0,
-        Goals: Number(playerForm.Goals) || 0,
-        Assists: Number(playerForm.Assists) || 0,
-        Matches: Number(playerForm.Matches) || 0,
-        createdAt: new Date().toISOString(),
-        totalRatingPoints: 0,
-        ratingCount: 0,
-        userRatings: {}
-      };
-      const created = await addDoc(collection(db, 'Players'), payload);
-      await upsertDegreePlayer(created.id, payload);
+    const selectedDegreeName = degreeName(degreeId);
+    const teamId = `l${degreeId}-t${selectedTeam}`;
+    const teamDisplayName = `${selectedDegreeName} Team ${selectedTeam}`;
 
-      Alert.alert('Success', 'Player added successfully');
+    setAddPlayerSubmitting(true);
+    try {
+      const cred = await createUserWithEmailAndPassword(signupHelperAuth, normalizedEmail, playerForm.password);
+      try {
+        await setDoc(doc(db, 'Users', cred.user.uid), {
+          uid: cred.user.uid,
+          email: normalizedEmail,
+          username: trimmedFull,
+          displayName: trimmedDisplay,
+          whatsapp: trimmedWa,
+          role: 'participant',
+          degreeId,
+          degreeName: selectedDegreeName,
+          teamNumber: selectedTeam,
+          teamId,
+          teamName: teamDisplayName,
+          IsAdmin: false,
+          createdAt: serverTimestamp(),
+          registeredInPersonByAdmin: true,
+          legalConsentVersion: LEGAL_DOCS_VERSION,
+          legalConsentAt: serverTimestamp(),
+          legalConsentRecordedByAdmin: true,
+        });
+
+        await ensureParticipantLeagueRecords({
+          uid: cred.user.uid,
+          username: trimmedFull,
+          displayName: trimmedDisplay,
+          degreeId,
+          degreeName: selectedDegreeName,
+          teamNumber: selectedTeam,
+          teamId,
+          teamName: teamDisplayName,
+        });
+
+        const pos = String(playerForm.Position || '').trim();
+        const extra = {
+          Country: playerForm.Country || '',
+          Position: pos,
+          Rating: Number(playerForm.Rating) || 0,
+          Goals: Number(playerForm.Goals) || 0,
+          Assists: Number(playerForm.Assists) || 0,
+          Matches: Number(playerForm.Matches) || 0,
+          Team: teamDisplayName,
+        };
+        await updateDoc(doc(db, 'Players', cred.user.uid), extra);
+        const pSnap = await getDoc(doc(db, 'Players', cred.user.uid));
+        if (pSnap.exists()) {
+          await upsertDegreePlayer(cred.user.uid, { id: cred.user.uid, ...pSnap.data() });
+        }
+      } finally {
+        await firebaseSignOut(signupHelperAuth);
+      }
+
+      Alert.alert('Success', 'Participant account created. They can sign in with this email and password.');
       setShowAddPlayerModal(false);
       resetPlayerForm();
     } catch (error) {
-      console.error('Error adding player:', error);
-      Alert.alert('Error', 'Failed to add player');
+      console.error('Error creating participant account:', error);
+      Alert.alert('Error', error?.message || 'Failed to create account');
+    } finally {
+      setAddPlayerSubmitting(false);
     }
   };
 
@@ -414,6 +590,13 @@ const [teamForm, setTeamForm] = useState({
     const newDegreeId = playerForm.degreeId != null ? Number(playerForm.degreeId) : null;
     if (!Number.isFinite(newDegreeId) || newDegreeId < 1 || newDegreeId > 8) {
       Alert.alert('Error', 'Please select one of the 8 degrees (same leagues as Manage Teams).');
+      return;
+    }
+    if (!isValidPlayerPosition(playerForm.Position)) {
+      Alert.alert(
+        'Error',
+        'Please select a position: Goalkeeper, Defense, Midfield, or Attack.',
+      );
       return;
     }
 
@@ -815,10 +998,16 @@ const handleEditTeam = async () => {
     setSelectedPlayer(player);
     const did = resolveDegreeId(player.degreeId ?? player.Degree);
     setPlayerForm({
+      fullName: '',
+      displayName: '',
+      email: '',
+      password: '',
+      whatsapp: '',
+      teamNumber: null,
       Name: player.Name || '',
       Surname: player.Surname || '',
       Country: player.Country || '',
-      Position: player.Position || '',
+      Position: normalizePositionToBucket(player.Position) || '',
       degreeId: did != null && did >= 1 && did <= 8 ? did : null,
       Rating: player.Rating || 0,
       Goals: player.Goals || 0,
@@ -857,6 +1046,12 @@ const openEditTeamModal = (team) => {
 
   const resetPlayerForm = () => {
     setPlayerForm({
+      fullName: '',
+      displayName: '',
+      email: '',
+      password: '',
+      whatsapp: '',
+      teamNumber: null,
       Name: '',
       Surname: '',
       Country: '',
@@ -867,6 +1062,8 @@ const openEditTeamModal = (team) => {
       Assists: 0,
       Matches: 0
     });
+    setAddPlayerLegalConsent(false);
+    setAddPlayerSubmitting(false);
   };
 
 const resetTeamForm = () => {
@@ -896,12 +1093,28 @@ const resetTeamForm = () => {
       awaySaves: '0',
       homeFouls: '0',
       awayFouls: '0',
+      homeShots: '0',
+      awayShots: '0',
+      homeShotsOnTarget: '0',
+      awayShotsOnTarget: '0',
+      homePossession: '0',
+      awayPossession: '0',
+      homePasses: '0',
+      awayPasses: '0',
+      homeYellowCards: '0',
+      awayYellowCards: '0',
+      homeRedCards: '0',
+      awayRedCards: '0',
       goalScorersHome: '',
       goalScorersAway: '',
       status: 'finished',
+      featured: false,
       matchDate: date,
       matchTime: time,
       liveMinute: '',
+      notesTitle: '',
+      description: '',
+      youtubeUrl: '',
     });
   };
 
@@ -926,16 +1139,63 @@ const resetTeamForm = () => {
       awaySaves: String(match.awayStats?.saves ?? '0'),
       homeFouls: String(match.homeStats?.fouls ?? '0'),
       awayFouls: String(match.awayStats?.fouls ?? '0'),
+      homeShots: String(match.homeStats?.shots ?? '0'),
+      awayShots: String(match.awayStats?.shots ?? '0'),
+      homeShotsOnTarget: String(match.homeStats?.shotsOnTarget ?? '0'),
+      awayShotsOnTarget: String(match.awayStats?.shotsOnTarget ?? '0'),
+      homePossession: String(match.homeStats?.possession ?? '0'),
+      awayPossession: String(match.awayStats?.possession ?? '0'),
+      homePasses: String(match.homeStats?.passes ?? '0'),
+      awayPasses: String(match.awayStats?.passes ?? '0'),
+      homeYellowCards: String(match.homeStats?.yellowCards ?? '0'),
+      awayYellowCards: String(match.awayStats?.yellowCards ?? '0'),
+      homeRedCards: String(match.homeStats?.redCards ?? '0'),
+      awayRedCards: String(match.awayStats?.redCards ?? '0'),
       goalScorersHome: goalScorersArrayToText(match.goalScorers, 'home'),
       goalScorersAway: goalScorersArrayToText(match.goalScorers, 'away'),
-      status: match.status || 'upcoming',
+      ...(() => {
+        const raw = match.status === 'live' ? 'featured' : match.status || 'upcoming';
+        if (raw === 'upcoming') {
+          return { status: 'upcoming', featured: match.featured === true };
+        }
+        if (raw === 'featured' || raw === 'live') {
+          return { status: 'finished', featured: true };
+        }
+        return { status: 'finished', featured: match.featured === true };
+      })(),
       matchDate: matchDateStr,
       matchTime: matchTimeStr,
       liveMinute: match.liveMinute != null ? String(match.liveMinute) : '',
+      notesTitle: match.notesTitle != null ? String(match.notesTitle) : '',
+      description: match.description != null ? String(match.description) : '',
+      youtubeUrl: match.youtubeUrl != null ? String(match.youtubeUrl) : '',
     });
     setShowManageMatchesModal(false);
     setShowEditMatchModal(true);
   };
+
+  const matchFormToTeamStatsPayload = (mf) => ({
+    homeStats: {
+      saves: Number(mf.homeSaves) || 0,
+      fouls: Number(mf.homeFouls) || 0,
+      shots: Number(mf.homeShots) || 0,
+      shotsOnTarget: Number(mf.homeShotsOnTarget) || 0,
+      possession: Number(mf.homePossession) || 0,
+      passes: Number(mf.homePasses) || 0,
+      yellowCards: Number(mf.homeYellowCards) || 0,
+      redCards: Number(mf.homeRedCards) || 0,
+    },
+    awayStats: {
+      saves: Number(mf.awaySaves) || 0,
+      fouls: Number(mf.awayFouls) || 0,
+      shots: Number(mf.awayShots) || 0,
+      shotsOnTarget: Number(mf.awayShotsOnTarget) || 0,
+      possession: Number(mf.awayPossession) || 0,
+      passes: Number(mf.awayPasses) || 0,
+      yellowCards: Number(mf.awayYellowCards) || 0,
+      redCards: Number(mf.awayRedCards) || 0,
+    },
+  });
 
   const handleAddMatch = async () => {
     const lid = Number(matchForm.leagueId);
@@ -969,6 +1229,7 @@ const resetTeamForm = () => {
     const hs = parseInt(String(matchForm.homeScore), 10);
     const as = parseInt(String(matchForm.awayScore), 10);
     const status = matchForm.status;
+    const featured = Boolean(matchForm.featured);
 
     if (status === 'finished' && (Number.isNaN(hs) || Number.isNaN(as))) {
       Alert.alert('Error', 'Enter numeric scores for finished matches');
@@ -992,6 +1253,7 @@ const resetTeamForm = () => {
       ...parseGoalLines(matchForm.goalScorersHome, 'home'),
       ...parseGoalLines(matchForm.goalScorersAway, 'away'),
     ];
+    const { homeStats, awayStats } = matchFormToTeamStatsPayload(matchForm);
 
     try {
       await addDoc(collection(db, 'Matches'), {
@@ -1004,17 +1266,18 @@ const resetTeamForm = () => {
         homeScore: homeScoreVal,
         awayScore: awayScoreVal,
         status,
+        featured,
         matchDate: iso,
-        liveMinute: status === 'live' ? String(matchForm.liveMinute || '').trim() || null : null,
-        homeStats: {
-          saves: Number(matchForm.homeSaves) || 0,
-          fouls: Number(matchForm.homeFouls) || 0,
-        },
-        awayStats: {
-          saves: Number(matchForm.awaySaves) || 0,
-          fouls: Number(matchForm.awayFouls) || 0,
-        },
+        liveMinute:
+          featured && status === 'finished'
+            ? String(matchForm.liveMinute || '').trim() || null
+            : null,
+        homeStats,
+        awayStats,
         goalScorers,
+        notesTitle: String(matchForm.notesTitle ?? '').trim(),
+        description: String(matchForm.description ?? '').trim(),
+        youtubeUrl: String(matchForm.youtubeUrl ?? '').trim(),
         createdAt: new Date().toISOString(),
       });
 
@@ -1091,6 +1354,7 @@ const resetTeamForm = () => {
     const hs = parseInt(String(matchForm.homeScore), 10);
     const as = parseInt(String(matchForm.awayScore), 10);
     const status = matchForm.status;
+    const featured = Boolean(matchForm.featured);
 
     if (status === 'finished' && (Number.isNaN(hs) || Number.isNaN(as))) {
       Alert.alert('Error', 'Enter numeric scores for finished matches');
@@ -1154,6 +1418,8 @@ const resetTeamForm = () => {
         });
       });
 
+      const { homeStats, awayStats } = matchFormToTeamStatsPayload(matchForm);
+
       batch.update(doc(db, 'Matches', selectedMatch.id), {
         leagueId: lid,
         leagueName: degreeName(lid),
@@ -1164,17 +1430,18 @@ const resetTeamForm = () => {
         homeScore: homeScoreVal,
         awayScore: awayScoreVal,
         status,
+        featured,
         matchDate: iso,
-        liveMinute: status === 'live' ? String(matchForm.liveMinute || '').trim() || null : null,
-        homeStats: {
-          saves: Number(matchForm.homeSaves) || 0,
-          fouls: Number(matchForm.homeFouls) || 0,
-        },
-        awayStats: {
-          saves: Number(matchForm.awaySaves) || 0,
-          fouls: Number(matchForm.awayFouls) || 0,
-        },
+        liveMinute:
+          featured && status === 'finished'
+            ? String(matchForm.liveMinute || '').trim() || null
+            : null,
+        homeStats,
+        awayStats,
         goalScorers,
+        notesTitle: String(matchForm.notesTitle ?? '').trim(),
+        description: String(matchForm.description ?? '').trim(),
+        youtubeUrl: String(matchForm.youtubeUrl ?? '').trim(),
         updatedAt: new Date().toISOString(),
       });
 
@@ -1190,14 +1457,76 @@ const resetTeamForm = () => {
     }
   };
 
+  const handleDeleteMatch = (match) => {
+    const home = match.homeTeamName || 'Home';
+    const away = match.awayTeamName || 'Away';
+    Alert.alert(
+      'Delete match',
+      `Remove ${home} vs ${away}? This cannot be undone. If this match was finished, team league totals (played, wins, etc.) will be corrected.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const batch = writeBatch(db);
+              if (matchWasFinishedWithScores(match)) {
+                const net = new Map();
+                accumulateFinishedMatchNet(
+                  net,
+                  match.homeTeamId,
+                  match.awayTeamId,
+                  match.homeScore,
+                  match.awayScore,
+                  -1,
+                );
+                net.forEach((delta, teamId) => {
+                  if (
+                    delta.played === 0 &&
+                    delta.wins === 0 &&
+                    delta.losses === 0 &&
+                    delta.draws === 0 &&
+                    delta.goalDiff === 0
+                  ) {
+                    return;
+                  }
+                  batch.update(doc(db, 'Teams', teamId), {
+                    played: increment(delta.played),
+                    wins: increment(delta.wins),
+                    losses: increment(delta.losses),
+                    draws: increment(delta.draws),
+                    goalDiff: increment(delta.goalDiff),
+                  });
+                });
+              }
+              batch.delete(doc(db, 'Matches', match.id));
+              await batch.commit();
+              if (selectedMatch?.id === match.id) {
+                setShowEditMatchModal(false);
+                setSelectedMatch(null);
+                resetMatchForm();
+              }
+              Alert.alert('Success', 'Match deleted');
+            } catch (error) {
+              console.error('Error deleting match:', error);
+              Alert.alert('Error', 'Failed to delete match');
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const filteredPlayers = players.filter((player) => {
     const hay = `${player.Name || ''} ${player.Surname || ''} ${player.displayName || ''}`.toLowerCase();
-    return hay.includes(searchQuery.toLowerCase());
+    if (!hay.includes(searchQuery.toLowerCase())) return false;
+    if (managePlayersDegreeFilter != null) {
+      const did = resolveDegreeId(player.degreeId ?? player.Degree);
+      if (did !== managePlayersDegreeFilter) return false;
+    }
+    return true;
   });
-
-const filteredTeams = teams.filter(team => 
-  team.Name?.toLowerCase().includes(searchQuery.toLowerCase())
-);
 
   if (loading) {
     return (
@@ -1223,28 +1552,62 @@ const filteredTeams = teams.filter(team =>
           <Text style={styles.title}>Admin Dashboard</Text>
           <Text style={styles.subtitle}>Manage your sports app</Text>
         </View>
-        <View style={styles.userBadge}>
-          <Text style={styles.userBadgeText}>ADMIN</Text>
+        <View style={styles.headerRight}>
+          <Pressable
+            onPress={handleAdminLogout}
+            style={({ pressed }) => [styles.logoutButton, pressed && styles.logoutButtonPressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Log out"
+          >
+            <Text style={styles.logoutButtonText}>Log out</Text>
+          </Pressable>
+          <View style={styles.userBadge}>
+            <Text style={styles.userBadgeText}>ADMIN</Text>
+          </View>
         </View>
       </View>
 
       {/* Stats Overview */}
       <View style={styles.statsContainer}>
         <View style={styles.statCard}>
-          <Text style={styles.statNumber}>{stats.totalPlayers}</Text>
-          <Text style={styles.statLabel}>Players</Text>
+          <View style={styles.statNumberWrap}>
+            <Text style={styles.statNumber} numberOfLines={1} adjustsFontSizeToFit>
+              {stats.totalPlayers}
+            </Text>
+          </View>
+          <Text style={styles.statLabel} numberOfLines={1}>
+            Players
+          </Text>
         </View>
         <View style={styles.statCard}>
-          <Text style={styles.statNumber}>{stats.totalTeams}</Text>
-          <Text style={styles.statLabel}>Teams</Text>
+          <View style={styles.statNumberWrap}>
+            <Text style={styles.statNumber} numberOfLines={1} adjustsFontSizeToFit>
+              {stats.totalTeams}
+            </Text>
+          </View>
+          <Text style={styles.statLabel} numberOfLines={1}>
+            Teams
+          </Text>
         </View>
         <View style={styles.statCard}>
-          <Text style={styles.statNumber}>{stats.totalMatches}</Text>
-          <Text style={styles.statLabel}>Matches</Text>
+          <View style={styles.statNumberWrap}>
+            <Text style={styles.statNumber} numberOfLines={1} adjustsFontSizeToFit>
+              {stats.totalMatches}
+            </Text>
+          </View>
+          <Text style={styles.statLabel} numberOfLines={1}>
+            Matches
+          </Text>
         </View>
         <View style={styles.statCard}>
-          <Text style={styles.statNumber}>{stats.pendingActions}</Text>
-          <Text style={styles.statLabel}>Pending</Text>
+          <View style={styles.statNumberWrap}>
+            <Text style={styles.statNumber} numberOfLines={1} adjustsFontSizeToFit>
+              {stats.pendingActions}
+            </Text>
+          </View>
+          <Text style={styles.statLabel} numberOfLines={1}>
+            Pending
+          </Text>
         </View>
       </View>
 
@@ -1255,12 +1618,17 @@ const filteredTeams = teams.filter(team =>
         <View style={styles.actionsGrid}>
           <Pressable 
             style={[styles.actionCard, styles.addCard]}
-            onPress={() => openOnlyModal(setShowAddPlayerModal)}
+            onPress={() => {
+              resetPlayerForm();
+              openOnlyModal(setShowAddPlayerModal);
+            }}
           >
             <View style={styles.actionIcon}>
               <Text style={styles.actionEmoji}>➕</Text>
             </View>
-            <Text style={styles.actionTitle}>Add Player</Text>
+            <Text style={styles.actionTitle} numberOfLines={2}>
+              Add Player
+            </Text>
             <Text style={styles.actionDescription}>Register new player</Text>
           </Pressable>
 
@@ -1277,7 +1645,9 @@ const filteredTeams = teams.filter(team =>
             <View style={styles.actionIcon}>
               <Text style={styles.actionEmoji}>➕</Text>
             </View>
-            <Text style={styles.actionTitle}>Add Team</Text>
+            <Text style={styles.actionTitle} numberOfLines={2}>
+              Add Team
+            </Text>
             <Text style={styles.actionDescription}>Create new team</Text>
           </Pressable>
 
@@ -1292,7 +1662,9 @@ const filteredTeams = teams.filter(team =>
             <View style={styles.actionIcon}>
               <Text style={styles.actionEmoji}>⚽</Text>
             </View>
-            <Text style={styles.actionTitle}>Add Match</Text>
+            <Text style={styles.actionTitle} numberOfLines={2}>
+              Add Match
+            </Text>
             <Text style={styles.actionDescription}>Degree, teams & stats</Text>
           </Pressable>
 
@@ -1303,7 +1675,9 @@ const filteredTeams = teams.filter(team =>
             <View style={[styles.actionIcon, styles.manageIcon]}>
               <Text style={styles.actionEmoji}>✏️</Text>
             </View>
-            <Text style={styles.actionTitle}>Manage Players</Text>
+            <Text style={styles.actionTitle} numberOfLines={2}>
+              Manage Players
+            </Text>
             <Text style={styles.actionDescription}>Edit or delete</Text>
           </Pressable>
 
@@ -1314,7 +1688,9 @@ const filteredTeams = teams.filter(team =>
             <View style={[styles.actionIcon, styles.manageIcon]}>
               <Text style={styles.actionEmoji}>✏️</Text>
             </View>
-            <Text style={styles.actionTitle}>Manage Teams</Text>
+            <Text style={styles.actionTitle} numberOfLines={2}>
+              Manage Teams
+            </Text>
             <Text style={styles.actionDescription}>Edit or delete</Text>
           </Pressable>
 
@@ -1322,19 +1698,22 @@ const filteredTeams = teams.filter(team =>
             style={[styles.actionCard, styles.manageCard]}
             onPress={() => {
               setMatchListSearch('');
+              setManageMatchesStatusFilter(null);
               openOnlyModal(setShowManageMatchesModal);
             }}
           >
             <View style={[styles.actionIcon, styles.manageIcon]}>
               <Text style={styles.actionEmoji}>⚽</Text>
             </View>
-            <Text style={styles.actionTitle}>Manage Matches</Text>
+            <Text style={styles.actionTitle} numberOfLines={2}>
+              Manage Matches
+            </Text>
             <Text style={styles.actionDescription}>Edit scores & status</Text>
           </Pressable>
         </View>
       </View>
 
-      {/* Player Form Modal (Add/Edit) */}
+      {/* Player Form Modal: Add = in-person participant account; Edit = roster only */}
       <Modal
         visible={showAddPlayerModal || showEditPlayerModal}
         transparent={true}
@@ -1342,151 +1721,364 @@ const filteredTeams = teams.filter(team =>
         onRequestClose={() => {
           setShowAddPlayerModal(false);
           setShowEditPlayerModal(false);
+          setAddPlayerSubmitting(false);
+          setAddPlayerLegalConsent(false);
         }}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <Text style={styles.modalTitle}>
-                {showEditPlayerModal ? 'Edit Player' : 'Add New Player'}
-              </Text>
-              
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>First Name *</Text>
-                <TextInput
-                  style={styles.input}
-                  value={playerForm.Name}
-                  onChangeText={(text) => setPlayerForm({...playerForm, Name: text})}
-                  placeholder="Enter first name"
-                />
-              </View>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={[styles.modalContent, !showEditPlayerModal && styles.largeModal]}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              {showEditPlayerModal ? (
+                <>
+                  <Text style={styles.modalTitle}>Edit Player</Text>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Surname *</Text>
-                <TextInput
-                  style={styles.input}
-                  value={playerForm.Surname}
-                  onChangeText={(text) => setPlayerForm({...playerForm, Surname: text})}
-                  placeholder="Enter surname"
-                />
-              </View>
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.inputLabel}>First Name *</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={playerForm.Name}
+                      onChangeText={(text) => setPlayerForm({ ...playerForm, Name: text })}
+                      placeholder="Enter first name"
+                    />
+                  </View>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Country</Text>
-                <TextInput
-                  style={styles.input}
-                  value={playerForm.Country}
-                  onChangeText={(text) => setPlayerForm({...playerForm, Country: text})}
-                  placeholder="Enter country"
-                />
-              </View>
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.inputLabel}>Surname *</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={playerForm.Surname}
+                      onChangeText={(text) => setPlayerForm({ ...playerForm, Surname: text })}
+                      placeholder="Enter surname"
+                    />
+                  </View>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Position</Text>
-                <TextInput
-                  style={styles.input}
-                  value={playerForm.Position}
-                  onChangeText={(text) => setPlayerForm({...playerForm, Position: text})}
-                  placeholder="e.g., Forward, Midfielder"
-                />
-              </View>
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.inputLabel}>Country</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={playerForm.Country}
+                      onChangeText={(text) => setPlayerForm({ ...playerForm, Country: text })}
+                      placeholder="Enter country"
+                    />
+                  </View>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Degree / league *</Text>
-                <Text style={styles.inputHint}>
-                  Must match a team league so this player appears when you assign squads.
-                </Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.degreeChipRow}>
-                  {DEGREES.map((d) => (
-                    <Pressable
-                      key={d.id}
-                      style={[styles.degreeChip, Number(playerForm.degreeId) === d.id && styles.degreeChipActive]}
-                      onPress={() => setPlayerForm({ ...playerForm, degreeId: d.id })}
-                    >
-                      <Text
-                        style={[styles.degreeChipText, Number(playerForm.degreeId) === d.id && styles.degreeChipTextActive]}
-                        numberOfLines={1}
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.inputLabel}>Position *</Text>
+                    <Text style={styles.inputHint}>
+                      Choose one: Goalkeeper, Defense, Midfield, or Attack.
+                    </Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.degreeChipRow}>
+                      {PLAYER_POSITION_OPTIONS.map((opt) => (
+                        <Pressable
+                          key={opt.value}
+                          style={[
+                            styles.degreeChip,
+                            playerForm.Position === opt.value && styles.degreeChipActive,
+                          ]}
+                          onPress={() => setPlayerForm({ ...playerForm, Position: opt.value })}
+                        >
+                          <Text
+                            style={[
+                              styles.degreeChipText,
+                              playerForm.Position === opt.value && styles.degreeChipTextActive,
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+                  </View>
+
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.inputLabel}>Degree / league *</Text>
+                    <Text style={styles.inputHint}>
+                      Must match a team league so this player appears when you assign squads.
+                    </Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.degreeChipRow}>
+                      {DEGREES.map((d) => (
+                        <Pressable
+                          key={d.id}
+                          style={[styles.degreeChip, Number(playerForm.degreeId) === d.id && styles.degreeChipActive]}
+                          onPress={() => setPlayerForm({ ...playerForm, degreeId: d.id })}
+                        >
+                          <Text
+                            style={[styles.degreeChipText, Number(playerForm.degreeId) === d.id && styles.degreeChipTextActive]}
+                            numberOfLines={1}
+                          >
+                            {d.emoji} {d.name}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+                  </View>
+
+                  <View style={styles.inputRow}>
+                    <View style={[styles.inputGroup, { flex: 1 }]}>
+                      <Text style={styles.inputLabel}>Rating</Text>
+                      <TextInput
+                        style={styles.input}
+                        value={String(playerForm.Rating ?? '')}
+                        onChangeText={(text) => setPlayerForm({ ...playerForm, Rating: text })}
+                        placeholder="0-10"
+                        keyboardType="numeric"
+                      />
+                    </View>
+
+                    <View style={[styles.inputGroup, { flex: 1, marginLeft: 10 }]}>
+                      <Text style={styles.inputLabel}>Goals</Text>
+                      <TextInput
+                        style={styles.input}
+                        value={String(playerForm.Goals ?? '')}
+                        onChangeText={(text) => setPlayerForm({ ...playerForm, Goals: text })}
+                        placeholder="0"
+                        keyboardType="numeric"
+                      />
+                    </View>
+                  </View>
+
+                  <View style={styles.inputRow}>
+                    <View style={[styles.inputGroup, { flex: 1 }]}>
+                      <Text style={styles.inputLabel}>Assists</Text>
+                      <TextInput
+                        style={styles.input}
+                        value={String(playerForm.Assists ?? '')}
+                        onChangeText={(text) => setPlayerForm({ ...playerForm, Assists: text })}
+                        placeholder="0"
+                        keyboardType="numeric"
+                      />
+                    </View>
+
+                    <View style={[styles.inputGroup, { flex: 1, marginLeft: 10 }]}>
+                      <Text style={styles.inputLabel}>Matches</Text>
+                      <TextInput
+                        style={styles.input}
+                        value={String(playerForm.Matches ?? '')}
+                        onChangeText={(text) => setPlayerForm({ ...playerForm, Matches: text })}
+                        placeholder="0"
+                        keyboardType="numeric"
+                      />
+                    </View>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.modalTitle}>Register participant (in person)</Text>
+                  <Text style={styles.signupModalSubtitle}>
+                    Same fields as the app sign-up flow: creates their login, user profile, team link, and player record.
+                  </Text>
+
+                  <Text style={styles.signupFieldLabel}>Full name</Text>
+                  <TextInput
+                    style={styles.signupInput}
+                    placeholder="Legal name (used for official player records)"
+                    value={playerForm.fullName}
+                    onChangeText={(t) => setPlayerForm({ ...playerForm, fullName: t })}
+                    autoCapitalize="words"
+                  />
+
+                  <Text style={styles.signupFieldLabel}>Display name</Text>
+                  <Text style={styles.signupFieldHint}>Shown on the app dashboard and lineups (e.g. nickname)</Text>
+                  <TextInput
+                    style={styles.signupInput}
+                    placeholder="How they appear in the app"
+                    value={playerForm.displayName}
+                    onChangeText={(t) => setPlayerForm({ ...playerForm, displayName: t })}
+                    autoCapitalize="words"
+                  />
+
+                  <Text style={styles.signupFieldLabel}>University email</Text>
+                  <TextInput
+                    style={styles.signupInput}
+                    placeholder="@city.ac.uk"
+                    value={playerForm.email}
+                    onChangeText={(t) => setPlayerForm({ ...playerForm, email: t })}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                  />
+
+                  <Text style={styles.signupFieldLabel}>Account password</Text>
+                  <Text style={styles.signupFieldHint}>
+                    They use this only for this app — not their university email password.
+                  </Text>
+                  <TextInput
+                    style={styles.signupInput}
+                    placeholder="At least 6 characters"
+                    value={playerForm.password}
+                    onChangeText={(t) => setPlayerForm({ ...playerForm, password: t })}
+                    secureTextEntry
+                    autoCapitalize="none"
+                  />
+
+                  <Text style={styles.signupFieldLabel}>WhatsApp number</Text>
+                  <Text style={styles.signupFieldHint}>Include country code (e.g. +44…)</Text>
+                  <TextInput
+                    style={styles.signupInput}
+                    placeholder="e.g. +447700900123"
+                    value={playerForm.whatsapp}
+                    onChangeText={(t) => setPlayerForm({ ...playerForm, whatsapp: t })}
+                    keyboardType="phone-pad"
+                  />
+
+                  <Text style={styles.signupSectionTitle}>Choose degree</Text>
+                  <View style={styles.signupChipWrap}>
+                    {DEGREES.map((degree) => (
+                      <Pressable
+                        key={degree.id}
+                        style={[styles.signupChip, playerForm.degreeId === degree.id && styles.signupChipSelected]}
+                        onPress={() => setPlayerForm({ ...playerForm, degreeId: degree.id })}
                       >
-                        {d.emoji} {d.name}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-              </View>
+                        <Text
+                          style={[styles.signupChipText, playerForm.degreeId === degree.id && styles.signupChipTextSelected]}
+                        >
+                          {degree.name}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
 
-              <View style={styles.inputRow}>
-                <View style={[styles.inputGroup, {flex: 1}]}>
-                  <Text style={styles.inputLabel}>Rating</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={playerForm.Rating.toString()}
-                    onChangeText={(text) => setPlayerForm({...playerForm, Rating: text})}
-                    placeholder="0-10"
-                    keyboardType="numeric"
-                  />
-                </View>
+                  <Text style={styles.signupSectionTitle}>Choose team</Text>
+                  <View style={styles.signupChipWrap}>
+                    {SIGNUP_TEAM_SLOTS.map((n) => (
+                      <Pressable
+                        key={n}
+                        style={[styles.signupChip, playerForm.teamNumber === n && styles.signupChipSelected]}
+                        onPress={() => setPlayerForm({ ...playerForm, teamNumber: n })}
+                      >
+                        <Text style={[styles.signupChipText, playerForm.teamNumber === n && styles.signupChipTextSelected]}>
+                          Team {n}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
 
-                <View style={[styles.inputGroup, {flex: 1, marginLeft: 10}]}>
-                  <Text style={styles.inputLabel}>Goals</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={playerForm.Goals.toString()}
-                    onChangeText={(text) => setPlayerForm({...playerForm, Goals: text})}
-                    placeholder="0"
-                    keyboardType="numeric"
-                  />
-                </View>
-              </View>
+                  <Text style={styles.signupSectionTitle}>League record (optional)</Text>
+                  <Text style={styles.signupFieldHint}>Defaults are fine; adjust if you already have stats.</Text>
 
-              <View style={styles.inputRow}>
-                <View style={[styles.inputGroup, {flex: 1}]}>
-                  <Text style={styles.inputLabel}>Assists</Text>
+                  <Text style={styles.signupFieldLabel}>Country</Text>
                   <TextInput
-                    style={styles.input}
-                    value={playerForm.Assists.toString()}
-                    onChangeText={(text) => setPlayerForm({...playerForm, Assists: text})}
-                    placeholder="0"
-                    keyboardType="numeric"
+                    style={styles.signupInput}
+                    value={playerForm.Country}
+                    onChangeText={(t) => setPlayerForm({ ...playerForm, Country: t })}
+                    placeholder="e.g. ZA"
                   />
-                </View>
 
-                <View style={[styles.inputGroup, {flex: 1, marginLeft: 10}]}>
-                  <Text style={styles.inputLabel}>Matches</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={playerForm.Matches.toString()}
-                    onChangeText={(text) => setPlayerForm({...playerForm, Matches: text})}
-                    placeholder="0"
-                    keyboardType="numeric"
+                  <Text style={styles.signupFieldLabel}>Position *</Text>
+                  <Text style={styles.signupFieldHint}>
+                    Goalkeeper, Defense, Midfield, or Attack.
+                  </Text>
+                  <View style={styles.signupChipWrap}>
+                    {PLAYER_POSITION_OPTIONS.map((opt) => (
+                      <Pressable
+                        key={opt.value}
+                        style={[
+                          styles.signupChip,
+                          playerForm.Position === opt.value && styles.signupChipSelected,
+                        ]}
+                        onPress={() => setPlayerForm({ ...playerForm, Position: opt.value })}
+                      >
+                        <Text
+                          style={[
+                            styles.signupChipText,
+                            playerForm.Position === opt.value && styles.signupChipTextSelected,
+                          ]}
+                        >
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+
+                  <View style={styles.inputRow}>
+                    <View style={[styles.inputGroup, { flex: 1 }]}>
+                      <Text style={styles.signupFieldLabel}>Rating</Text>
+                      <TextInput
+                        style={styles.signupInput}
+                        value={String(playerForm.Rating ?? '')}
+                        onChangeText={(t) => setPlayerForm({ ...playerForm, Rating: t })}
+                        placeholder="0"
+                        keyboardType="numeric"
+                      />
+                    </View>
+                    <View style={[styles.inputGroup, { flex: 1, marginLeft: 10 }]}>
+                      <Text style={styles.signupFieldLabel}>Goals</Text>
+                      <TextInput
+                        style={styles.signupInput}
+                        value={String(playerForm.Goals ?? '')}
+                        onChangeText={(t) => setPlayerForm({ ...playerForm, Goals: t })}
+                        placeholder="0"
+                        keyboardType="numeric"
+                      />
+                    </View>
+                  </View>
+
+                  <View style={styles.inputRow}>
+                    <View style={[styles.inputGroup, { flex: 1 }]}>
+                      <Text style={styles.signupFieldLabel}>Assists</Text>
+                      <TextInput
+                        style={styles.signupInput}
+                        value={String(playerForm.Assists ?? '')}
+                        onChangeText={(t) => setPlayerForm({ ...playerForm, Assists: t })}
+                        placeholder="0"
+                        keyboardType="numeric"
+                      />
+                    </View>
+                    <View style={[styles.inputGroup, { flex: 1, marginLeft: 10 }]}>
+                      <Text style={styles.signupFieldLabel}>Matches</Text>
+                      <TextInput
+                        style={styles.signupInput}
+                        value={String(playerForm.Matches ?? '')}
+                        onChangeText={(t) => setPlayerForm({ ...playerForm, Matches: t })}
+                        placeholder="0"
+                        keyboardType="numeric"
+                      />
+                    </View>
+                  </View>
+
+                  <LegalConsentCheckbox
+                    value={addPlayerLegalConsent}
+                    onValueChange={setAddPlayerLegalConsent}
+                    disabled={addPlayerSubmitting}
+                    adminMode
                   />
-                </View>
-              </View>
+                </>
+              )}
 
               <View style={styles.modalButtons}>
-                <Pressable 
+                <Pressable
                   style={styles.cancelButton}
                   onPress={() => {
                     setShowAddPlayerModal(false);
                     setShowEditPlayerModal(false);
                     setSelectedPlayer(null);
+                    setAddPlayerSubmitting(false);
                     resetPlayerForm();
                   }}
                 >
                   <Text style={styles.cancelButtonText}>Cancel</Text>
                 </Pressable>
-                
-                <Pressable 
-                  style={styles.submitButton}
+
+                <Pressable
+                  style={[styles.submitButton, showAddPlayerModal && addPlayerSubmitting && styles.submitButtonDisabled]}
                   onPress={showEditPlayerModal ? handleEditPlayer : handleAddPlayer}
+                  disabled={Boolean(showAddPlayerModal && addPlayerSubmitting)}
                 >
-                  <Text style={styles.submitButtonText}>
-                    {showEditPlayerModal ? 'Update' : 'Add'} Player
-                  </Text>
+                  {showAddPlayerModal && addPlayerSubmitting ? (
+                    <ActivityIndicator color="#fff" />
+                  ) : (
+                    <Text style={styles.submitButtonText}>
+                      {showEditPlayerModal ? 'Update player' : 'Create participant account'}
+                    </Text>
+                  )}
                 </Pressable>
               </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Team Form Modal (Add/Edit) */}
@@ -1605,7 +2197,7 @@ const filteredTeams = teams.filter(team =>
         ) : null}
 
         <Text style={styles.teamPickerHint}>
-          Player slots use player ids as foreign keys. For League teams, the Firestore document id matches signup (e.g. l3-t2). Rows in gray are on another roster; full-color rows are available.
+          Player slots use player ids as foreign keys. For League teams, the Firestore document id matches signup (e.g. l3-t2). Gray rows are on another team. Players with no team show in full color with a red “Free agent” label.
         </Text>
 
         {/* Player Selection Slots (inline list — avoids nested Modal bugs) */}
@@ -1669,6 +2261,7 @@ const filteredTeams = teams.filter(team =>
                     ) : (
                       listData.map((item) => {
                         const muted = isPlayerRosteredElsewhere(item);
+                        const freeAgent = !resolvePlayerTeamId(item);
                         const subMain = `${item.Position || 'No position'} • Rating: ${item.Rating || 0}`;
                         const subExtra = muted
                           ? ` · On: ${rosteredTeamNameForPlayer(item)}`
@@ -1676,20 +2269,33 @@ const filteredTeams = teams.filter(team =>
                         return (
                           <Pressable
                             key={item.id}
-                            style={[styles.pickerItem, muted && styles.pickerItemRostered]}
+                            style={[
+                              styles.pickerItem,
+                              muted && styles.pickerItemRostered,
+                              freeAgent && styles.pickerItemFreeAgent,
+                            ]}
                             onPress={() => {
                               setTeamForm((prev) => ({ ...prev, [playerKey]: item.id }));
                               setTeamPickerOpenSlot(null);
                               setTeamPlayerSearch('');
                             }}
                           >
-                          <Text style={[styles.pickerItemText, muted && styles.pickerItemTextMuted]}>
+                          <Text
+                            style={[
+                              styles.pickerItemText,
+                              muted && styles.pickerItemTextMuted,
+                              freeAgent && styles.pickerItemTextFreeAgent,
+                            ]}
+                          >
                             {formatPlayerListName(item)}
                           </Text>
                             <Text style={[styles.pickerItemSubtext, muted && styles.pickerItemSubtextMuted]}>
                               {subMain}
                               {subExtra}
                             </Text>
+                            {freeAgent ? (
+                              <Text style={styles.pickerFreeAgentLabel}>Free agent</Text>
+                            ) : null}
                           </Pressable>
                         );
                       })
@@ -1747,6 +2353,50 @@ const filteredTeams = teams.filter(team =>
               value={searchQuery}
               onChangeText={setSearchQuery}
             />
+
+            <Text style={styles.managePlayersFilterLabel}>Degree</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.degreeChipRow}
+            >
+              <Pressable
+                style={[
+                  styles.degreeChip,
+                  managePlayersDegreeFilter === null && styles.degreeChipActive,
+                ]}
+                onPress={() => setManagePlayersDegreeFilter(null)}
+              >
+                <Text
+                  style={[
+                    styles.degreeChipText,
+                    managePlayersDegreeFilter === null && styles.degreeChipTextActive,
+                  ]}
+                >
+                  All
+                </Text>
+              </Pressable>
+              {DEGREES.map((d) => (
+                <Pressable
+                  key={d.id}
+                  style={[
+                    styles.degreeChip,
+                    managePlayersDegreeFilter === d.id && styles.degreeChipActive,
+                  ]}
+                  onPress={() => setManagePlayersDegreeFilter(d.id)}
+                >
+                  <Text
+                    style={[
+                      styles.degreeChipText,
+                      managePlayersDegreeFilter === d.id && styles.degreeChipTextActive,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {d.name}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
 
             <FlatList
               data={filteredPlayers}
@@ -1811,6 +2461,7 @@ const filteredTeams = teams.filter(team =>
               onPress={() => {
                 setShowManagePlayersModal(false);
                 setSearchQuery('');
+                setManagePlayersDegreeFilter(null);
               }}
             >
               <Text style={styles.closeButtonText}>Close</Text>
@@ -1827,7 +2478,10 @@ const filteredTeams = teams.filter(team =>
   visible={showManageTeamsModal}
   transparent={true}
   animationType="slide"
-  onRequestClose={() => setShowManageTeamsModal(false)}
+  onRequestClose={() => {
+    setShowManageTeamsModal(false);
+    setManageTeamsDegreeFilter(null);
+  }}
 >
   <View style={styles.modalOverlay}>
     <View style={[styles.modalContent, styles.largeModal]}>
@@ -1839,6 +2493,34 @@ const filteredTeams = teams.filter(team =>
         value={searchQuery}
         onChangeText={setSearchQuery}
       />
+
+      <Text style={styles.managePlayersFilterLabel}>Degree</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.degreeChipRow}>
+        <Pressable
+          style={[styles.degreeChip, manageTeamsDegreeFilter === null && styles.degreeChipActive]}
+          onPress={() => setManageTeamsDegreeFilter(null)}
+        >
+          <Text
+            style={[styles.degreeChipText, manageTeamsDegreeFilter === null && styles.degreeChipTextActive]}
+          >
+            All
+          </Text>
+        </Pressable>
+        {DEGREES.map((d) => (
+          <Pressable
+            key={d.id}
+            style={[styles.degreeChip, manageTeamsDegreeFilter === d.id && styles.degreeChipActive]}
+            onPress={() => setManageTeamsDegreeFilter(d.id)}
+          >
+            <Text
+              style={[styles.degreeChipText, manageTeamsDegreeFilter === d.id && styles.degreeChipTextActive]}
+              numberOfLines={1}
+            >
+              {d.name}
+            </Text>
+          </Pressable>
+        ))}
+      </ScrollView>
 
       <FlatList
         data={filteredTeams}
@@ -1890,6 +2572,7 @@ const filteredTeams = teams.filter(team =>
         onPress={() => {
           setShowManageTeamsModal(false);
           setSearchQuery('');
+          setManageTeamsDegreeFilter(null);
         }}
       >
         <Text style={styles.closeButtonText}>Close</Text>
@@ -1905,23 +2588,109 @@ const filteredTeams = teams.filter(team =>
         onRequestClose={() => {
           setShowManageMatchesModal(false);
           setMatchListSearch('');
+          setManageMatchesDegreeFilter(null);
+          setManageMatchesStatusFilter(null);
         }}
       >
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, styles.largeModal]}>
-            <Text style={styles.modalTitle}>Manage Matches</Text>
-            <Text style={styles.hintMuted}>
-              Open a match to update scores, status (upcoming / live / finished), stats, and goal scorers. Team league totals adjust when finished results change.
-            </Text>
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search by team or league..."
-              value={matchListSearch}
-              onChangeText={setMatchListSearch}
-            />
+          <View
+            style={[
+              styles.modalContent,
+              styles.largeModal,
+              styles.manageMatchesModalShell,
+              { height: MANAGE_MATCHES_MODAL_HEIGHT },
+            ]}
+          >
+            <View style={styles.manageMatchesModalHeader}>
+              <Text style={styles.modalTitle}>Manage Matches</Text>
+              <Text style={styles.hintMuted}>
+                Tap a match to edit. Use the trash icon to delete — finished matches will roll back team league totals.
+              </Text>
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Search by team or league..."
+                value={matchListSearch}
+                onChangeText={setMatchListSearch}
+              />
+
+              <Text style={styles.managePlayersFilterLabel}>Degree</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.manageMatchesChipScroll}
+                contentContainerStyle={styles.degreeChipRow}
+              >
+                <Pressable
+                  style={[styles.degreeChip, manageMatchesDegreeFilter === null && styles.degreeChipActive]}
+                  onPress={() => setManageMatchesDegreeFilter(null)}
+                >
+                  <Text
+                    style={[styles.degreeChipText, manageMatchesDegreeFilter === null && styles.degreeChipTextActive]}
+                  >
+                    All
+                  </Text>
+                </Pressable>
+                {DEGREES.map((d) => (
+                  <Pressable
+                    key={d.id}
+                    style={[styles.degreeChip, manageMatchesDegreeFilter === d.id && styles.degreeChipActive]}
+                    onPress={() => setManageMatchesDegreeFilter(d.id)}
+                  >
+                    <Text
+                      style={[styles.degreeChipText, manageMatchesDegreeFilter === d.id && styles.degreeChipTextActive]}
+                      numberOfLines={1}
+                    >
+                      {d.name}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+
+              <Text style={styles.managePlayersFilterLabel}>Status</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.manageMatchesChipScroll}
+                contentContainerStyle={styles.degreeChipRow}
+              >
+                <Pressable
+                  style={[styles.degreeChip, manageMatchesStatusFilter === null && styles.degreeChipActive]}
+                  onPress={() => setManageMatchesStatusFilter(null)}
+                >
+                  <Text
+                    style={[styles.degreeChipText, manageMatchesStatusFilter === null && styles.degreeChipTextActive]}
+                  >
+                    All
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.degreeChip, manageMatchesStatusFilter === 'upcoming' && styles.degreeChipActive]}
+                  onPress={() => setManageMatchesStatusFilter('upcoming')}
+                >
+                  <Text
+                    style={[styles.degreeChipText, manageMatchesStatusFilter === 'upcoming' && styles.degreeChipTextActive]}
+                  >
+                    Upcoming
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.degreeChip, manageMatchesStatusFilter === 'finished' && styles.degreeChipActive]}
+                  onPress={() => setManageMatchesStatusFilter('finished')}
+                >
+                  <Text
+                    style={[styles.degreeChipText, manageMatchesStatusFilter === 'finished' && styles.degreeChipTextActive]}
+                  >
+                    Finished
+                  </Text>
+                </Pressable>
+              </ScrollView>
+            </View>
+
             <FlatList
               data={filteredMatchesList}
               keyExtractor={(item) => item.id}
+              style={styles.manageMatchesList}
+              keyboardShouldPersistTaps="handled"
               renderItem={({ item }) => {
                 const ms = matchDateToMs(item.matchDate);
                 const when = ms
@@ -1933,40 +2702,52 @@ const filteredTeams = teams.filter(team =>
                   item.awayScore != null &&
                   !Number.isNaN(Number(item.homeScore)) &&
                   !Number.isNaN(Number(item.awayScore));
-                const scoreLine = hasScores
-                  ? `${item.homeScore} – ${item.awayScore}${st === 'live' ? ' (in progress)' : ''}`
-                  : st === 'live'
-                    ? 'Live (no score yet)'
-                    : 'Scheduled';
+                const scoreLine = hasScores ? `${item.homeScore} – ${item.awayScore}` : st === 'upcoming' ? 'Scheduled' : '—';
+                const life = st === 'upcoming' && !isMatchFeatured(item) ? 'Upcoming' : 'Finished';
+                const onHome = isMatchFeatured(item) ? ' · On home' : '';
                 return (
-                  <Pressable
-                    style={({ pressed }) => [styles.listItem, pressed && { opacity: 0.85 }]}
-                    onPress={() => openEditMatchModal(item)}
-                  >
-                    <View style={styles.listItemInfo}>
-                      <Text style={styles.listItemTitle} numberOfLines={2}>
-                        {item.homeTeamName || 'Home'} vs {item.awayTeamName || 'Away'}
-                      </Text>
-                      <Text style={styles.listItemSubtitle}>
-                        {degreeName(item.leagueId)} · {when} · {scoreLine} · {st}
-                      </Text>
+                  <View style={styles.listItem}>
+                    <Pressable
+                      style={({ pressed }) => [styles.listItemPressable, pressed && { opacity: 0.88 }]}
+                      onPress={() => openEditMatchModal(item)}
+                    >
+                      <View style={styles.listItemInfo}>
+                        <Text style={styles.listItemTitle} numberOfLines={2}>
+                          {item.homeTeamName || 'Home'} vs {item.awayTeamName || 'Away'}
+                        </Text>
+                        <Text style={styles.listItemSubtitle}>
+                          {degreeName(item.leagueId)} · {when} · {scoreLine} · {life}
+                          {onHome}
+                        </Text>
+                      </View>
+                    </Pressable>
+                    <View style={styles.listItemActions}>
+                      <Pressable
+                        style={styles.deleteButton}
+                        onPress={() => handleDeleteMatch(item)}
+                        accessibilityLabel="Delete match"
+                      >
+                        <Text style={styles.deleteButtonText}>🗑️</Text>
+                      </Pressable>
                     </View>
-                    <Text style={styles.editButtonText}>✏️</Text>
-                  </Pressable>
+                  </View>
                 );
               }}
               ListEmptyComponent={<Text style={styles.emptyText}>No matches yet</Text>}
-              style={styles.listContainer}
             />
-            <Pressable
-              style={styles.closeButton}
-              onPress={() => {
-                setShowManageMatchesModal(false);
-                setMatchListSearch('');
-              }}
-            >
-              <Text style={styles.closeButtonText}>Close</Text>
-            </Pressable>
+            <View style={styles.manageMatchesModalFooter}>
+              <Pressable
+                style={styles.closeButton}
+                onPress={() => {
+                  setShowManageMatchesModal(false);
+                  setMatchListSearch('');
+                  setManageMatchesDegreeFilter(null);
+                  setManageMatchesStatusFilter(null);
+                }}
+              >
+                <Text style={styles.closeButtonText}>Close</Text>
+              </Pressable>
+            </View>
           </View>
         </View>
       </Modal>
@@ -2046,19 +2827,34 @@ const filteredTeams = teams.filter(team =>
                 )}
               </View>
 
-              <Text style={styles.inputLabel}>Status</Text>
+              <Text style={styles.inputLabel}>Match</Text>
               <View style={styles.statusRow}>
-                {['finished', 'upcoming', 'live'].map((s) => (
+                {['upcoming', 'finished'].map((s) => (
                   <Pressable
                     key={s}
                     style={[styles.statusChip, matchForm.status === s && styles.statusChipActive]}
                     onPress={() => setMatchForm((prev) => ({ ...prev, status: s }))}
                   >
                     <Text style={[styles.statusChipText, matchForm.status === s && styles.statusChipTextActive]}>
-                      {s === 'finished' ? 'Finished' : s === 'upcoming' ? 'Upcoming' : 'Live'}
+                      {s === 'finished' ? 'Finished' : 'Upcoming'}
                     </Text>
                   </Pressable>
                 ))}
+              </View>
+              <View style={styles.featuredToggleRow}>
+                <View style={styles.featuredToggleTextCol}>
+                  <Text style={styles.inputLabel}>Show on home (Featured)</Text>
+                  <Text style={styles.inputHint}>
+                    Pin this match on the app home screen. You can turn this on for Finished or Upcoming — pick status
+                    above.
+                  </Text>
+                </View>
+                <Switch
+                  value={Boolean(matchForm.featured)}
+                  onValueChange={(v) => setMatchForm((prev) => ({ ...prev, featured: v }))}
+                  trackColor={{ false: '#D1D5DB', true: '#FCA5A5' }}
+                  thumbColor={matchForm.featured ? '#E23F44' : '#F3F4F6'}
+                />
               </View>
 
               <View style={styles.inputRow}>
@@ -2126,6 +2922,138 @@ const filteredTeams = teams.filter(team =>
                 </View>
               </View>
 
+              <Text style={styles.inputLabel}>Team stats (optional)</Text>
+              <Text style={styles.hintMuted}>
+                Shown on the match screen under squads. Possession is a percentage (e.g. 54 vs 46). Fewer fouls and
+                cards are highlighted as better.
+              </Text>
+
+              <View style={styles.inputRow}>
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={styles.inputLabel}>Home shots</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={matchForm.homeShots}
+                    onChangeText={(text) => setMatchForm((prev) => ({ ...prev, homeShots: text }))}
+                    keyboardType="number-pad"
+                  />
+                </View>
+                <View style={[styles.inputGroup, { flex: 1, marginLeft: 10 }]}>
+                  <Text style={styles.inputLabel}>Away shots</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={matchForm.awayShots}
+                    onChangeText={(text) => setMatchForm((prev) => ({ ...prev, awayShots: text }))}
+                    keyboardType="number-pad"
+                  />
+                </View>
+              </View>
+
+              <View style={styles.inputRow}>
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={styles.inputLabel}>Home shots on target</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={matchForm.homeShotsOnTarget}
+                    onChangeText={(text) => setMatchForm((prev) => ({ ...prev, homeShotsOnTarget: text }))}
+                    keyboardType="number-pad"
+                  />
+                </View>
+                <View style={[styles.inputGroup, { flex: 1, marginLeft: 10 }]}>
+                  <Text style={styles.inputLabel}>Away shots on target</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={matchForm.awayShotsOnTarget}
+                    onChangeText={(text) => setMatchForm((prev) => ({ ...prev, awayShotsOnTarget: text }))}
+                    keyboardType="number-pad"
+                  />
+                </View>
+              </View>
+
+              <View style={styles.inputRow}>
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={styles.inputLabel}>Home possession %</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={matchForm.homePossession}
+                    onChangeText={(text) => setMatchForm((prev) => ({ ...prev, homePossession: text }))}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+                <View style={[styles.inputGroup, { flex: 1, marginLeft: 10 }]}>
+                  <Text style={styles.inputLabel}>Away possession %</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={matchForm.awayPossession}
+                    onChangeText={(text) => setMatchForm((prev) => ({ ...prev, awayPossession: text }))}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+              </View>
+
+              <View style={styles.inputRow}>
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={styles.inputLabel}>Home passes</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={matchForm.homePasses}
+                    onChangeText={(text) => setMatchForm((prev) => ({ ...prev, homePasses: text }))}
+                    keyboardType="number-pad"
+                  />
+                </View>
+                <View style={[styles.inputGroup, { flex: 1, marginLeft: 10 }]}>
+                  <Text style={styles.inputLabel}>Away passes</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={matchForm.awayPasses}
+                    onChangeText={(text) => setMatchForm((prev) => ({ ...prev, awayPasses: text }))}
+                    keyboardType="number-pad"
+                  />
+                </View>
+              </View>
+
+              <View style={styles.inputRow}>
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={styles.inputLabel}>Home yellow cards</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={matchForm.homeYellowCards}
+                    onChangeText={(text) => setMatchForm((prev) => ({ ...prev, homeYellowCards: text }))}
+                    keyboardType="number-pad"
+                  />
+                </View>
+                <View style={[styles.inputGroup, { flex: 1, marginLeft: 10 }]}>
+                  <Text style={styles.inputLabel}>Away yellow cards</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={matchForm.awayYellowCards}
+                    onChangeText={(text) => setMatchForm((prev) => ({ ...prev, awayYellowCards: text }))}
+                    keyboardType="number-pad"
+                  />
+                </View>
+              </View>
+
+              <View style={styles.inputRow}>
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={styles.inputLabel}>Home red cards</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={matchForm.homeRedCards}
+                    onChangeText={(text) => setMatchForm((prev) => ({ ...prev, homeRedCards: text }))}
+                    keyboardType="number-pad"
+                  />
+                </View>
+                <View style={[styles.inputGroup, { flex: 1, marginLeft: 10 }]}>
+                  <Text style={styles.inputLabel}>Away red cards</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={matchForm.awayRedCards}
+                    onChangeText={(text) => setMatchForm((prev) => ({ ...prev, awayRedCards: text }))}
+                    keyboardType="number-pad"
+                  />
+                </View>
+              </View>
+
               <View style={styles.inputGroup}>
                 <Text style={styles.inputLabel}>Goal scorers (home) — one per line, optional minute: Name (23)</Text>
                 <TextInput
@@ -2169,18 +3097,63 @@ const filteredTeams = teams.filter(team =>
                 </View>
               </View>
 
-              {matchForm.status === 'live' ? (
+              {matchForm.featured && matchForm.status === 'finished' ? (
                 <View style={styles.inputGroup}>
                   <Text style={styles.inputLabel}>Match minute (e.g. 67)</Text>
                   <TextInput
                     style={styles.input}
                     value={matchForm.liveMinute}
                     onChangeText={(text) => setMatchForm((prev) => ({ ...prev, liveMinute: text }))}
-                    placeholder="Shown on home when live"
+                    placeholder="Shown on home for featured finished matches"
                     keyboardType="number-pad"
                   />
                 </View>
               ) : null}
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>
+                  YouTube URL (optional) — home screen highlight for this match when it is featured
+                </Text>
+                <Text style={styles.inputHint}>
+                  Paste a full link (youtube.com or youtu.be) or an 11-character video id. Update when you feature a
+                  different match.
+                </Text>
+                <TextInput
+                  style={styles.input}
+                  value={matchForm.youtubeUrl}
+                  onChangeText={(text) => setMatchForm((prev) => ({ ...prev, youtubeUrl: text }))}
+                  placeholder="https://www.youtube.com/watch?v=…"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Match notes title (optional)</Text>
+                <Text style={styles.inputHint}>
+                  Shown as the heading on the match screen and home (featured). If empty, the default heading Match
+                  notes is used when there is a description.
+                </Text>
+                <TextInput
+                  style={styles.input}
+                  value={matchForm.notesTitle}
+                  onChangeText={(text) => setMatchForm((prev) => ({ ...prev, notesTitle: text }))}
+                  placeholder="e.g. Turning point in the second half"
+                />
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Match notes — short description (optional)</Text>
+                <Text style={styles.inputHint}>Shown under the title on the match screen and on the home feed.</Text>
+                <TextInput
+                  style={[styles.input, styles.multiline, { minHeight: 100 }]}
+                  multiline
+                  value={matchForm.description}
+                  onChangeText={(text) => setMatchForm((prev) => ({ ...prev, description: text }))}
+                  placeholder="e.g. End-to-end first half; turning point after the red card; winner in stoppage time."
+                  textAlignVertical="top"
+                />
+              </View>
 
               <View style={styles.modalButtons}>
                 <Pressable
@@ -2237,25 +3210,27 @@ const styles = StyleSheet.create({
     borderColor: '#FFF3E0',
   },
   actionIcon: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: '#E8F5E9',
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 8,
   },
   manageIcon: {
     backgroundColor: '#FFF3E0',
   },
   actionEmoji: {
-    fontSize: 30,
+    fontSize: 22,
   },
   actionTitle: {
-    fontSize: 16,
+    fontSize: 13,
     fontWeight: '600',
     color: '#2C3E50',
-    marginBottom: 5,
+    marginBottom: 4,
+    textAlign: 'center',
+    width: '100%',
   },
   actionDescription: {
     fontSize: 12,
@@ -2280,6 +3255,25 @@ const styles = StyleSheet.create({
     maxHeight: '90%',
     maxWidth: 500,
   },
+  manageMatchesModalShell: {
+    flexDirection: 'column',
+  },
+  manageMatchesModalHeader: {
+    flexShrink: 0,
+  },
+  /** Horizontal chip rows must not collapse when FlatList flexes (fixes clipped filter UI). */
+  manageMatchesChipScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
+  },
+  manageMatchesList: {
+    flex: 1,
+    minHeight: 0,
+  },
+  manageMatchesModalFooter: {
+    flexShrink: 0,
+    paddingTop: 4,
+  },
   modalTitle: {
     fontSize: 24,
     fontWeight: 'bold',
@@ -2296,6 +3290,14 @@ const styles = StyleSheet.create({
     fontSize: 16,
     backgroundColor: '#F8F9FA',
     marginBottom: 15,
+  },
+  managePlayersFilterLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#6B7280',
+    marginBottom: 8,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
   },
   listContainer: {
     maxHeight: 400,
@@ -2329,6 +3331,10 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 14,
     fontWeight: '700',
+  },
+  listItemPressable: {
+    flex: 1,
+    minWidth: 0,
   },
   listItemInfo: {
     flex: 1,
@@ -2464,10 +3470,75 @@ const styles = StyleSheet.create({
     marginLeft: 10,
     alignItems: 'center',
   },
+  submitButtonDisabled: {
+    opacity: 0.65,
+  },
   submitButtonText: {
     fontSize: 16,
     fontWeight: '600',
     color: 'white',
+  },
+  signupModalSubtitle: {
+    fontSize: 14,
+    color: '#6B7280',
+    marginBottom: 16,
+    lineHeight: 20,
+  },
+  signupFieldLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#374151',
+    marginBottom: 4,
+  },
+  signupFieldHint: {
+    fontSize: 12,
+    color: '#6B7280',
+    marginBottom: 6,
+    lineHeight: 16,
+  },
+  signupInput: {
+    height: 50,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: 10,
+    marginBottom: 14,
+    paddingHorizontal: 14,
+    backgroundColor: '#F9FAFB',
+    fontSize: 15,
+    color: '#111827',
+  },
+  signupSectionTitle: {
+    marginTop: 8,
+    marginBottom: 8,
+    color: '#374151',
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  signupChipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  signupChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: '#fff',
+  },
+  signupChipSelected: {
+    borderColor: '#E23F44',
+    backgroundColor: '#FEE2E2',
+  },
+  signupChipText: {
+    color: '#4B5563',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  signupChipTextSelected: {
+    color: '#B91C1C',
   },
   closeButton: {
     paddingVertical: 14,
@@ -2495,31 +3566,52 @@ const styles = StyleSheet.create({
   },
   header: {
     backgroundColor: '#2C3E50',
-    paddingTop: 60,
-    paddingHorizontal: 20,
-    paddingBottom: 30,
+    paddingTop: 56,
+    paddingHorizontal: 16,
+    paddingBottom: 22,
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-end',
+    alignItems: 'flex-start',
   },
   headerContent: {
     flex: 1,
+    minWidth: 0,
+    paddingRight: 8,
+  },
+  headerRight: {
+    alignItems: 'flex-end',
+    gap: 8,
+    maxWidth: '44%',
+  },
+  logoutButton: {
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+  },
+  logoutButtonPressed: {
+    opacity: 0.88,
+  },
+  logoutButtonText: {
+    color: '#ECF0F1',
+    fontSize: 13,
+    fontWeight: '600',
   },
   title: {
-    fontSize: 32,
+    fontSize: 24,
     fontWeight: 'bold',
     color: 'white',
-    marginBottom: 5,
+    marginBottom: 4,
   },
   subtitle: {
-    fontSize: 16,
+    fontSize: 14,
     color: '#BDC3C7',
   },
   userBadge: {
     backgroundColor: '#E74C3C',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 15,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
   },
   userBadgeText: {
     color: 'white',
@@ -2528,42 +3620,56 @@ const styles = StyleSheet.create({
   },
   statsContainer: {
     flexDirection: 'row',
-    padding: 20,
-    paddingTop: 30,
+    paddingHorizontal: 12,
+    paddingTop: 20,
+    paddingBottom: 8,
     justifyContent: 'space-between',
+    gap: 6,
   },
   statCard: {
     backgroundColor: 'white',
-    borderRadius: 15,
-    padding: 15,
+    borderRadius: 12,
+    padding: 10,
     alignItems: 'center',
     flex: 1,
-    marginHorizontal: 5,
+    minWidth: 0,
+    marginHorizontal: 0,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 8,
     elevation: 3,
   },
+  statNumberWrap: {
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 10,
+    marginBottom: 6,
+    minWidth: 36,
+    maxWidth: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   statNumber: {
-    fontSize: 28,
+    fontSize: 18,
     fontWeight: 'bold',
-    color: '#2C3E50',
-    marginBottom: 5,
+    color: '#E23F44',
   },
   statLabel: {
-    fontSize: 12,
+    fontSize: 11,
     color: '#7F8C8D',
+    textAlign: 'center',
   },
   section: {
     paddingHorizontal: 20,
     marginBottom: 30,
   },
   sectionTitle: {
-    fontSize: 20,
+    fontSize: 17,
     fontWeight: 'bold',
     color: '#2C3E50',
-    marginBottom: 15,
+    marginBottom: 12,
   },
   actionsGrid: {
     flexDirection: 'row',
@@ -2572,10 +3678,12 @@ const styles = StyleSheet.create({
   },
   actionCard: {
     backgroundColor: 'white',
-    borderRadius: 15,
-    padding: 20,
+    borderRadius: 14,
+    padding: 14,
     width: '48%',
-    marginBottom: 15,
+    maxWidth: '48%',
+    minWidth: 0,
+    marginBottom: 12,
     alignItems: 'center',
   },
   dropdownContainer: {
@@ -2650,12 +3758,29 @@ pickerItemRostered: {
   backgroundColor: '#EEF0F2',
   opacity: 0.92,
 },
+pickerItemFreeAgent: {
+  backgroundColor: '#FFFFFF',
+  borderLeftWidth: 3,
+  borderLeftColor: '#DC2626',
+  opacity: 1,
+},
 pickerItemText: {
   fontSize: 16,
   color: '#2C3E50',
 },
 pickerItemTextMuted: {
   color: '#6B7280',
+},
+pickerItemTextFreeAgent: {
+  color: '#0F172A',
+  fontWeight: '700',
+},
+pickerFreeAgentLabel: {
+  marginTop: 6,
+  fontSize: 13,
+  fontWeight: '700',
+  color: '#DC2626',
+  letterSpacing: 0.2,
 },
 pickerCancelButton: {
   marginTop: 15,
@@ -2771,6 +3896,17 @@ clearPlayerText: {
     marginBottom: 12,
     flexWrap: 'wrap',
   },
+  featuredToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 16,
+    paddingVertical: 4,
+  },
+  featuredToggleTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
   statusChip: {
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -2818,4 +3954,5 @@ clearPlayerText: {
   inlinePickerList: {
     maxHeight: 200,
   },
+  
 });

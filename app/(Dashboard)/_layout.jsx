@@ -153,13 +153,14 @@ export default function RootLayout() {
       />
 
       <Tabs.Screen
-        name="PlayerList"
+        name="Matches/[matchId]"
         options={{
+          href: null,
           headerShown: false,
-          tabBarLabel: 'Players',
-          tabBarIcon: ({ color }) => <ShirtIcon color={color} size={24} />,
         }}
       />
+
+       
 
       <Tabs.Screen
         name="(Admin)/Dashboard"

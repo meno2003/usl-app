@@ -3,6 +3,7 @@ import { PlayerAvatar } from '../../lib/PlayerAvatar'
 import { formatPlayerListName, playerInitialsFromRow } from '../../lib/playerDisplayName'
 import { db } from '../../FirebaseConfig'
 import { collection, onSnapshot } from 'firebase/firestore'
+import { displayCareerRating } from '../../lib/matchPlayerRatings'
 import { useEffect, useState } from 'react'
 import { Link } from "expo-router"
 
@@ -28,7 +29,7 @@ const PlayerLeaderboard = () => {
           name: d.Name,
           surname: d.Surname,
           displayName: d.displayName || null,
-          rating: d.Rating || 0,
+          rating: displayCareerRating(d),
           position: d.Position || 'Unknown',
           teamId: d.teamId || null,
           team: d.Team || null,
@@ -53,7 +54,7 @@ const PlayerLeaderboard = () => {
       case 'top10':
         return players.slice(0, 10);
       case 'rising':
-        return players.filter(p => p.rating >= 75 && p.rating <= 85);
+        return players.filter((p) => p.rating >= 7.5 && p.rating <= 8.5);
       default:
         return players;
     }

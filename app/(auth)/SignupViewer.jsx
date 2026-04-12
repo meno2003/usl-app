@@ -4,6 +4,7 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -14,12 +15,15 @@ import { Link, useRouter } from 'expo-router';
 import { createUserWithEmailAndPassword } from 'firebase/auth';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db } from '../../FirebaseConfig';
+import { LegalConsentCheckbox } from '../../components/LegalConsentCheckbox';
+import { LEGAL_DOCS_VERSION } from '../../lib/legalDocsVersion';
 
 export default function SignupViewer() {
   const router = useRouter();
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [acceptedLegal, setAcceptedLegal] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   const handleCreateViewer = async () => {
@@ -29,6 +33,10 @@ export default function SignupViewer() {
     }
     if (password.length < 6) {
       Alert.alert('Error', 'Password must be at least 6 characters');
+      return;
+    }
+    if (!acceptedLegal) {
+      Alert.alert('Error', 'Please agree to the Privacy Policy and Terms of Service to continue.');
       return;
     }
 
@@ -42,6 +50,8 @@ export default function SignupViewer() {
         role: 'viewer',
         IsAdmin: false,
         createdAt: serverTimestamp(),
+        legalConsentVersion: LEGAL_DOCS_VERSION,
+        legalConsentAt: serverTimestamp(),
       });
       Alert.alert('Success', 'Viewer account created');
       router.replace('/Teams');
@@ -54,40 +64,48 @@ export default function SignupViewer() {
 
   return (
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-      <Text style={styles.title}>Viewer Sign Up</Text>
-      <Text style={styles.subtitle}>Create a standard viewer account</Text>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        <Text style={styles.title}>Viewer Sign Up</Text>
+        <Text style={styles.subtitle}>Create a standard viewer account</Text>
 
-      <TextInput
-        style={styles.input}
-        placeholder="Full name"
-        value={username}
-        onChangeText={setUsername}
-        autoCapitalize="words"
-      />
-      <TextInput
-        style={styles.input}
-        placeholder="Email"
-        value={email}
-        onChangeText={setEmail}
-        keyboardType="email-address"
-        autoCapitalize="none"
-      />
-      <TextInput
-        style={styles.input}
-        placeholder="Password"
-        value={password}
-        onChangeText={setPassword}
-        secureTextEntry
-        autoCapitalize="none"
-      />
+        <TextInput
+          style={styles.input}
+          placeholder=" Name"
+          value={username}
+          onChangeText={setUsername}
+          autoCapitalize="words"
+        />
+        <TextInput
+          style={styles.input}
+          placeholder="Email"
+          value={email}
+          onChangeText={setEmail}
+          keyboardType="email-address"
+          autoCapitalize="none"
+        />
+        <TextInput
+          style={styles.input}
+          placeholder="Password"
+          value={password}
+          onChangeText={setPassword}
+          secureTextEntry
+          autoCapitalize="none"
+        />
 
-      <TouchableOpacity style={[styles.button, isLoading && styles.buttonDisabled]} onPress={handleCreateViewer} disabled={isLoading}>
-        {isLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Create Viewer Account</Text>}
-      </TouchableOpacity>
+        <LegalConsentCheckbox value={acceptedLegal} onValueChange={setAcceptedLegal} disabled={isLoading} />
 
-      <Link href="/SignupRole" style={styles.link}>
-        Back to registration options
-      </Link>
+        <TouchableOpacity style={[styles.button, isLoading && styles.buttonDisabled]} onPress={handleCreateViewer} disabled={isLoading}>
+          {isLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Create  Account</Text>}
+        </TouchableOpacity>
+
+        <Link href="/SignupRole" style={styles.link}>
+          Back to registration options
+        </Link>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
@@ -95,9 +113,13 @@ export default function SignupViewer() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    justifyContent: 'center',
     backgroundColor: '#fff',
-    padding: 20,
+  },
+  scroll: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 32,
   },
   title: {
     fontSize: 28,

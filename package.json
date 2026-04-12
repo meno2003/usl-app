@@ -8,6 +8,8 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "seed": "node scripts/seedFirestore.mjs",
+    "seed:engineering": "node scripts/seedEngineeringTeam.mjs",
+    "seed:cs-demo": "node scripts/seedCsLeagueDemo.mjs",
     "db:clear": "node scripts/clearFirestore.mjs",
     "db:sanitize": "node scripts/sanitizeFirestore.mjs"
   },

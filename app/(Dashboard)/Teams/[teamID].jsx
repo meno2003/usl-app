@@ -8,6 +8,8 @@ import { collection, doc, getDoc, onSnapshot, query, where } from 'firebase/fire
 import { db } from '../../../FirebaseConfig'
 import { degreeName } from '../../../lib/degrees'
 import { matchDateToMs } from '../../../lib/matches'
+import { isFinishedMatchStatus, isMatchFeatured } from '../../../lib/matchStatus'
+import { FORMATION_VISUAL_SIX, pickSixForFormation, POS_ORDER } from '../../../lib/formationPlayers'
 
 const TeamDetails = () => {
   const { teamID } = useLocalSearchParams();
@@ -104,7 +106,7 @@ const TeamDetails = () => {
       const opp = isHome ? m.awayTeamName : m.homeTeamName;
       const status = m.status || 'finished';
       let result = 'D';
-      if (status === 'finished' && us != null && them != null) {
+      if (isFinishedMatchStatus(status) && us != null && them != null) {
         if (us > them) result = 'W';
         else if (us < them) result = 'L';
       } else {
@@ -122,6 +124,7 @@ const TeamDetails = () => {
         result,
         date: dateLabel,
         status,
+        isFeaturedHome: isMatchFeatured(m),
         goalScorers: m.goalScorers,
         homeStats: m.homeStats,
         awayStats: m.awayStats,
@@ -130,12 +133,28 @@ const TeamDetails = () => {
     });
   }, [mergedMatches, teamID]);
 
+  const formationPositions = useMemo(() => {
+    const f = teamData?.formation;
+    if (Array.isArray(f) && f.length === 6 && f.every((p) => p && (p.x != null || p.left != null) && (p.y != null || p.top != null))) {
+      return f.map((p) => ({
+        x: p.x != null ? String(p.x) : String(p.left),
+        y: p.y != null ? String(p.y) : String(p.top),
+      }));
+    }
+    return FORMATION_VISUAL_SIX;
+  }, [teamData?.formation]);
+
+  const formationSix = useMemo(
+    () => pickSixForFormation(teamPlayers, teamData),
+    [teamPlayers, teamData],
+  );
+
   const statsFromMatches = useMemo(() => {
     let goalsFor = 0;
     let goalsAgainst = 0;
     let totalFouls = 0;
     mergedMatches.forEach((m) => {
-      if (m.status !== 'finished') return;
+      if (!isFinishedMatchStatus(m.status)) return;
       const isHome = m.homeTeamId === String(teamID);
       const hs = Number(m.homeScore);
       const as = Number(m.awayScore);
@@ -150,7 +169,7 @@ const TeamDetails = () => {
         totalFouls += Number(m.awayStats?.fouls) || 0;
       }
     });
-    const n = mergedMatches.filter((m) => m.status === 'finished').length;
+    const n = mergedMatches.filter((m) => isFinishedMatchStatus(m.status)).length;
     const possession = n > 0 ? Math.min(95, 45 + Math.round((goalsFor / (goalsFor + goalsAgainst + 1)) * 40)) : 0;
     const passAcc = n > 0 ? Math.min(95, 70 + Math.round((goalsFor / (n * 2 + 1)) * 15)) : 0;
     return { goalsFor, goalsAgainst, totalFouls, finishedCount: n, possession, passAcc };
@@ -289,17 +308,41 @@ const TeamDetails = () => {
           {/* Field Visualization */}
           <View style={styles.fieldCard}>
             <Text style={styles.sectionTitle}>Formation</Text>
+            <Text style={styles.formationHint}>
+              6-a-side: GK · two defenders · two midfielders · striker (dots show squad order when set).
+            </Text>
             <View style={styles.field}>
               <View style={styles.goalTop} />
               <View style={styles.centerCircle} />
               <View style={styles.centerLine} />
               <View style={styles.goalBottom} />
-              {(teamData?.formation && teamData.formation.length > 0
-                ? teamData.formation
-                : [{ x: '45%', y: '20%' }, { x: '45%', y: '70%' }]
-              ).map((pos, i) => (
-                <View key={i} style={[styles.playerDot, { top: pos.y, left: pos.x }]} />
-              ))}
+              {formationPositions.map((pos, i) => {
+                const player = formationSix[i];
+                const initials = player ? playerInitialsFromRow(player) : '?';
+                const slot = POS_ORDER[i] || '';
+                return (
+                  <View
+                    key={`slot-${i}`}
+                    style={[
+                      styles.formationSlotWrap,
+                      {
+                        top: pos.y,
+                        left: pos.x,
+                        transform: [{ translateX: -18 }, { translateY: -18 }],
+                      },
+                    ]}
+                  >
+                    <View style={styles.formationDotOuter}>
+                      <Text style={styles.formationDotInitials} numberOfLines={1}>
+                        {initials}
+                      </Text>
+                    </View>
+                    <Text style={styles.formationSlotTag} numberOfLines={1}>
+                      {slot}
+                    </Text>
+                  </View>
+                );
+              })}
             </View>
           </View>
 
@@ -312,7 +355,11 @@ const TeamDetails = () => {
               </View>
             ) : (
               recentRowsForUi.map((m) => (
-                <View key={m.id} style={styles.matchCard}>
+                <Pressable
+                  key={m.id}
+                  onPress={() => router.push(`/Matches/${m.id}`)}
+                  style={({ pressed }) => [styles.matchCard, pressed && styles.matchCardPressed]}
+                >
                   <View style={styles.matchTeams}>
                     <Text style={styles.matchTeamName}>{teamData?.Name || 'Our Team'}</Text>
                     <View style={styles.scoreContainer}>
@@ -325,14 +372,21 @@ const TeamDetails = () => {
                         </View>
                       ) : (
                         <View style={styles.scheduledBadge}>
-                          <Text style={styles.scheduledText}>{m.status === 'live' ? 'LIVE' : 'TBD'}</Text>
+                          <Text style={styles.scheduledText}>{m.isFeaturedHome ? 'FEATURED' : 'TBD'}</Text>
                         </View>
                       )}
                     </View>
                     <Text style={styles.matchTeamName}>{m.opponent}</Text>
                   </View>
-                  <Text style={styles.matchDate}>{m.date}{m.status && m.status !== 'finished' ? ` · ${m.status}` : ''}</Text>
-                </View>
+                  <Text style={styles.matchDate}>
+                    {m.date}
+                    {!m.isFeaturedHome && !isFinishedMatchStatus(m.status) && m.status
+                      ? m.status === 'upcoming'
+                        ? ' · Upcoming'
+                        : ` · ${m.status}`
+                      : ''}
+                  </Text>
+                </Pressable>
               ))
             )}
           </View>
@@ -662,14 +716,45 @@ const styles = StyleSheet.create({
     height: 2,
     backgroundColor: 'white',
   },
-  playerDot: {
+  formationHint: {
+    fontSize: 11,
+    color: '#6B7280',
+    marginBottom: 10,
+    lineHeight: 16,
+  },
+  formationSlotWrap: {
     position: 'absolute',
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    alignItems: 'center',
+    width: 40,
+  },
+  formationDotOuter: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: '#FFD93D',
     borderWidth: 2,
     borderColor: 'white',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.2,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  formationDotInitials: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#1F2937',
+  },
+  formationSlotTag: {
+    marginTop: 2,
+    fontSize: 8,
+    fontWeight: '700',
+    color: 'rgba(255,255,255,0.95)',
+    textShadowColor: 'rgba(0,0,0,0.35)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
   },
   matchCard: {
     backgroundColor: 'white',
@@ -681,6 +766,9 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.05,
     shadowRadius: 8,
     elevation: 2,
+  },
+  matchCardPressed: {
+    opacity: 0.88,
   },
   matchTeams: {
     flexDirection: 'row',
